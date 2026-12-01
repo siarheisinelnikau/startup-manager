@@ -1,5 +1,6 @@
 //! egui -> CPU rasterizer -> retained bitmap -> Win32 GDI. No graphics API context.
 use crate::{
+    instance::Instance,
     repaint::{Repaint, SceneCache},
     ui::Desktop,
 };
@@ -20,10 +21,12 @@ use winit::{
     dpi::LogicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{Window, WindowId},
 };
 
 enum Event {
+    Activate,
     Repaint { when: Instant, pass: u64 },
     Access(egui_winit::accesskit_winit::Event),
     DiagnosticExit,
@@ -76,9 +79,11 @@ struct Counters {
     phase: AtomicU64,
 }
 
-struct Host {
+struct Host<'a> {
     ctx: egui::Context,
     proxy: EventLoopProxy<Event>,
+    instance: Option<&'a Instance>,
+    activation_pending: bool,
     canvas: Option<Canvas>,
     repaint: Repaint,
     counters: Arc<Counters>,
@@ -88,7 +93,7 @@ struct Host {
     urgent: bool,
     fixture: bool,
 }
-impl Host {
+impl Host<'_> {
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let icon = crate::branding::window_icon();
         let icon = winit::window::Icon::from_rgba(icon.rgba, icon.width, icon.height)?;
@@ -153,6 +158,48 @@ impl Host {
             crate::updater::cleanup_pending();
         }
         self.repaint.invalidate();
+        if self.activation_pending {
+            self.activate()?;
+        }
+        Ok(())
+    }
+
+    fn activate(&mut self) -> Result<()> {
+        let Some(canvas) = &mut self.canvas else {
+            self.activation_pending = true;
+            return Ok(());
+        };
+        self.activation_pending = false;
+        if canvas.desktop.shutting_down() {
+            // Leave the request unacknowledged so the launcher can take ownership after exit.
+            return Ok(());
+        }
+        let hidden = canvas.window.is_visible() == Some(false);
+        let minimized = canvas.window.is_minimized() == Some(true);
+        if hidden {
+            canvas.window.set_visible(true);
+        }
+        if minimized {
+            canvas.window.set_minimized(false);
+        }
+        if hidden || minimized {
+            canvas.needs_exposure = true;
+            self.repaint.invalidate();
+        }
+        if let Ok(handle) = canvas.window.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            // SAFETY: This is the live HWND of the window on its owning event-loop thread.
+            // Apply ordinary Windows foreground rules without winit's synthetic Alt keystrokes.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                    handle.hwnd.get() as _
+                );
+            }
+        }
+        if let Some(instance) = self.instance {
+            instance.acknowledge()?;
+        }
         Ok(())
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -281,7 +328,7 @@ impl Host {
         event_loop.exit();
     }
 }
-impl ApplicationHandler<Event> for Host {
+impl ApplicationHandler<Event> for Host<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.canvas.is_none()
             && let Err(error) = self.create(event_loop)
@@ -305,6 +352,11 @@ impl ApplicationHandler<Event> for Host {
             }
         }
         match event {
+            Event::Activate => {
+                if let Err(error) = self.activate() {
+                    eprintln!("{error:#}");
+                }
+            }
             Event::Repaint { when, pass } => {
                 self.counters.repaint_events.fetch_add(1, Ordering::Relaxed);
                 let current = self.ctx.cumulative_pass_nr();
@@ -445,19 +497,22 @@ impl ApplicationHandler<Event> for Host {
     }
 }
 
-pub fn run(diagnostic_path: Option<PathBuf>, duration: Option<u64>) -> Result<()> {
-    run_internal(diagnostic_path, duration, false)
+pub fn run(instance: &Instance) -> Result<()> {
+    run_internal(Some(instance), None)
 }
 pub fn verify(path: PathBuf) -> Result<()> {
-    run_internal(Some(path), Some(36), true)
+    run_internal(None, Some(path))
 }
-fn run_internal(
-    diagnostic_path: Option<PathBuf>,
-    duration: Option<u64>,
-    fixture: bool,
-) -> Result<()> {
+fn run_internal(instance: Option<&Instance>, diagnostic_path: Option<PathBuf>) -> Result<()> {
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
+    let activation_proxy = proxy.clone();
+    let _activation = instance
+        .map(|instance| {
+            instance.listen(move || activation_proxy.send_event(Event::Activate).is_ok())
+        })
+        .transpose()?;
+    let fixture = diagnostic_path.is_some();
     let ctx = egui::Context::default();
     let repaint_proxy = proxy.clone();
     ctx.set_request_repaint_callback(move |info| {
@@ -470,10 +525,12 @@ fn run_internal(
     });
     let counters = Arc::new(Counters::default());
     let diagnostics = diagnostic_path
-        .map(|path| Diagnostics::start(path, counters.clone(), proxy.clone(), duration, fixture));
+        .map(|path| Diagnostics::start(path, counters.clone(), proxy.clone(), Some(36), true));
     let mut host = Host {
         ctx,
         proxy,
+        instance,
+        activation_pending: false,
         canvas: None,
         repaint: Repaint::default(),
         counters,

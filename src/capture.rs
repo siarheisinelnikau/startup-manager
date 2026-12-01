@@ -18,7 +18,7 @@ pub fn run(
 ) -> Result<()> {
     ensure!(
         [
-            "startup", "selected", "many", "settings", "empty", "error", "history"
+            "splash", "startup", "selected", "many", "settings", "empty", "error", "history"
         ]
         .contains(&screen),
         "Unknown capture screen"

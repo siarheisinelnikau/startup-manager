@@ -7,6 +7,8 @@ mod engine;
 mod i18n;
 mod icon_pixels;
 mod icons;
+mod instance;
+mod inventory_worker;
 mod model;
 mod registry;
 mod repaint;
@@ -68,51 +70,11 @@ fn run() -> anyhow::Result<()> {
             Ok(())
         }
         None | Some("--updated") | Some("--cleanup-update") => {
-            let Some(_instance) = Instance::acquire()? else {
+            let Some(instance) = instance::Instance::acquire(&settings::directory())? else {
                 return Ok(());
             };
-            software::run(None, None)
+            software::run(&instance)
         }
         _ => anyhow::bail!("Unknown arguments"),
-    }
-}
-
-struct Instance(windows_sys::Win32::Foundation::HANDLE);
-impl Instance {
-    fn acquire() -> anyhow::Result<Option<Self>> {
-        use windows_sys::Win32::{
-            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-            System::Threading::CreateMutexW,
-            UI::WindowsAndMessaging::*,
-        };
-        let identity = windows_sources::hash(settings::directory().to_string_lossy().as_bytes());
-        let name: Vec<u16> = format!("Local\\StartupManager-{identity}\0")
-            .encode_utf16()
-            .collect();
-        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
-        anyhow::ensure!(
-            !handle.is_null(),
-            "Cannot acquire the application instance lock"
-        );
-        let instance = Self(handle);
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            let title: Vec<u16> = "StartupManager\0".encode_utf16().collect();
-            let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-            if !window.is_null() {
-                unsafe {
-                    ShowWindow(window, SW_RESTORE);
-                    SetForegroundWindow(window);
-                }
-            }
-            return Ok(None);
-        }
-        Ok(Some(instance))
-    }
-}
-impl Drop for Instance {
-    fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.0);
-        }
     }
 }

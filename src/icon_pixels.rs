@@ -1,27 +1,58 @@
 //! Application identity shared by the resource compiler and window host.
 pub const SIZES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
+const TILE: [u8; 3] = [55, 88, 157];
+const ARROW: [u8; 3] = [247, 250, 255];
+// Quarter-pixel coverage keeps the diagonal and rounded corners clear in the 16 px icon.
+const SAMPLES: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
+
 pub fn rgba(size: u32) -> Vec<u8> {
-    let mut pixels = vec![0; (size * size * 4) as usize];
+    let scale = 32. / size as f32;
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let px = (x as f32 + 0.5) * 32. / size as f32;
-            let py = (y as f32 + 0.5) * 32. / size as f32;
-            let color = if (2.0..30.0).contains(&px) && (2.0..30.0).contains(&py) {
-                if ((14.0..18.0).contains(&px) && (14.0..25.0).contains(&py))
-                    || ((7.0..17.0).contains(&py) && (px - 16.).abs() <= (py - 7.) * 0.85)
-                {
-                    [224, 231, 244, 255]
-                } else {
-                    [47, 56, 74, 255]
+            let mut covered = 0u16;
+            let mut arrow = 0u16;
+            for dy in SAMPLES {
+                for dx in SAMPLES {
+                    let px = (x as f32 + dx) * scale;
+                    let py = (y as f32 + dy) * scale;
+                    // A 28 px tile in the 32-unit design leaves a transparent outer margin.
+                    let cx = ((px - 16.).abs() - 8.5).max(0.);
+                    let cy = ((py - 16.).abs() - 8.5).max(0.);
+                    if cx * cx + cy * cy <= 5.5 * 5.5 {
+                        covered += 1;
+                        if near_stroke([px, py], [10., 22.], [22., 10.])
+                            || near_stroke([px, py], [14.5, 10.], [22., 10.])
+                            || near_stroke([px, py], [22., 10.], [22., 17.5])
+                        {
+                            arrow += 1;
+                        }
+                    }
                 }
-            } else {
-                [0, 0, 0, 0]
-            };
-            let offset = ((y * size + x) * 4) as usize;
-            pixels[offset..offset + 4].copy_from_slice(&color);
+            }
+            if covered == 0 {
+                pixels.extend_from_slice(&[0; 4]);
+                continue;
+            }
+            for (base, mark) in TILE.into_iter().zip(ARROW) {
+                let channel = u16::from(base) * (covered - arrow) + u16::from(mark) * arrow;
+                pixels.push(channel.div_ceil(covered) as u8);
+            }
+            let total = (SAMPLES.len() * SAMPLES.len()) as u16;
+            pixels.push((covered * 255).div_ceil(total) as u8);
         }
     }
     pixels
+}
+
+fn near_stroke([x, y]: [f32; 2], [ax, ay]: [f32; 2], [bx, by]: [f32; 2]) -> bool {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let along = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+    let x = x - (ax + along * dx);
+    let y = y - (ay + along * dy);
+    // A four-unit stroke survives rasterization as two pixels in the smallest icon.
+    x * x + y * y <= 2. * 2.
 }
 
 #[allow(dead_code)] // Also compiled by build.rs.
@@ -87,7 +118,7 @@ mod tests {
                 .count();
             assert!(visible > (size * size / 3) as usize);
             assert_eq!(image[3], 0);
-            assert!(image.as_chunks::<4>().0.contains(&[224, 231, 244, 255]));
+            assert!(image.as_chunks::<4>().0.contains(&[247, 250, 255, 255]));
         }
         assert_eq!(&ico()[..6], &[0, 0, 1, 0, 7, 0]);
     }

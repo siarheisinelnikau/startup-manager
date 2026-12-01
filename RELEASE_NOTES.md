@@ -1,4 +1,8 @@
-# Startup Manager 0.2.0
+# Startup Manager 0.3.0
+
+See the [0.3.0 release notes](release/notes/0.3.0.md) for the first-scan loading screen, refreshed application icon, and relaunch fixes.
+
+## Startup Manager 0.2.0
 
 Interface localization and a light appearance, with existing settings and recovery data preserved. Changes are compared with the local 0.1.2 source baseline.
 

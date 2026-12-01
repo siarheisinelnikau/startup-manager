@@ -3,7 +3,7 @@ use crate::{
     i18n::{Language, Message},
 };
 use crate::{
-    engine::Engine,
+    inventory_worker::{Command, Worker},
     model::{self, Backup, Entry, Inventory, Operation, Source, Status},
     settings::{self, Settings},
     updater,
@@ -11,67 +11,9 @@ use crate::{
 use anyhow::Result;
 use egui::{Color32, RichText, Stroke, Vec2};
 use rust_auto_updator::{Controller, State};
-use std::{
-    path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender},
-};
+use std::path::PathBuf;
+mod launch;
 mod list;
-
-enum Command {
-    Scan,
-    Change(Box<Entry>, Operation),
-    Restore(String),
-    Add(String, PathBuf),
-}
-struct Response {
-    result: Result<()>,
-    inventory: Result<Inventory>,
-    backups: Result<Vec<Backup>>,
-    mutated: bool,
-}
-struct Worker {
-    commands: Sender<Command>,
-    events: Receiver<Response>,
-}
-impl Worker {
-    fn new(ctx: egui::Context) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let (events_tx, events) = mpsc::channel();
-        std::thread::spawn(move || {
-            let engine = Engine::new();
-            while let Ok(command) = rx.recv() {
-                let mutated = !matches!(command, Command::Scan);
-                let result = match command {
-                    Command::Scan => Ok(()),
-                    Command::Change(entry, operation) => engine.apply(&entry, operation),
-                    Command::Restore(id) => engine.restore(&id),
-                    Command::Add(name, path) => engine.add(&name, &path),
-                };
-                let inventory = crate::windows_sources::scan().and_then(|mut report| {
-                    engine.merge_disabled(&mut report)?;
-                    Ok(report)
-                });
-                let backups = engine.backups();
-                if events_tx
-                    .send(Response {
-                        result,
-                        inventory,
-                        backups,
-                        mutated,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-        });
-        Self {
-            commands: tx,
-            events,
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -92,6 +34,8 @@ pub struct Desktop {
     updates: Controller,
     worker: Option<Worker>,
     busy: bool,
+    launching: bool,
+    brand: egui::TextureHandle,
     message: Option<(bool, Message)>,
     preview: bool,
     exit: bool,
@@ -125,7 +69,8 @@ impl Desktop {
         let worker = if preview {
             None
         } else {
-            Some(Worker::new(ctx.clone()))
+            let ctx = ctx.clone();
+            Some(Worker::start(move || ctx.request_repaint()))
         };
         let mut result = Self {
             page: Page::Startup,
@@ -138,6 +83,8 @@ impl Desktop {
             updates: updater::start(ctx.clone(), preview),
             worker,
             busy: false,
+            launching: false,
+            brand: crate::branding::load_mark(ctx),
             message,
             preview,
             exit: false,
@@ -158,6 +105,7 @@ impl Desktop {
             result.inventory.entries = model::screen_fixtures();
         } else {
             result.send(Command::Scan);
+            result.launching = result.busy;
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
@@ -172,6 +120,7 @@ impl Desktop {
     pub fn preview(ctx: &egui::Context, screen: &str) -> Result<Self> {
         let mut result = Self::construct(ctx, true);
         match screen {
+            "splash" => result.launching = true,
             "selected"=>result.selected=Some("screen-1".into()),
             "many"=>{
                 let template=result.inventory.entries.clone();
@@ -217,6 +166,9 @@ impl Desktop {
     pub fn exit_requested(&self) -> bool {
         self.exit
     }
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.closing || self.pending_install || self.exit
+    }
     pub fn request_close(&mut self) -> bool {
         if self.busy {
             self.closing = true;
@@ -243,11 +195,7 @@ impl Desktop {
         if self.busy {
             return;
         }
-        match self
-            .worker
-            .as_ref()
-            .map(|worker| worker.commands.send(command))
-        {
+        match self.worker.as_ref().map(|worker| worker.send(command)) {
             Some(Ok(())) => {
                 self.busy = true;
                 self.message = None;
@@ -263,8 +211,9 @@ impl Desktop {
     pub fn receive_background(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
         if let Some(worker) = &self.worker {
-            while let Ok(response) = worker.events.try_recv() {
+            while let Ok(response) = worker.try_response() {
                 self.busy = false;
+                self.launching = false;
                 changed = true;
                 self.message = match response.result {
                     Ok(()) if response.mutated => {
@@ -344,6 +293,8 @@ impl Desktop {
             .show(ctx, |ui| {
                 let previous = self.page;
                 ui.horizontal(|ui| {
+                    ui.image((self.brand.id(), Vec2::splat(27.)));
+                    ui.separator();
                     for (page, label) in [
                         (Page::Startup, language.text("Startup apps")),
                         (Page::Tasks, language.text("Scheduled tasks")),
@@ -388,6 +339,7 @@ impl Desktop {
                         .show(ui, |ui| self.settings_ui(ui));
                 }
                 Page::History => self.history_ui(ui),
+                _ if self.launching => launch::show(ui, &self.brand, language, &colors),
                 _ => self.entries_ui(ui),
             });
         if self.warnings_open {
