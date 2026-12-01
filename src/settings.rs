@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct Settings {
     pub check_on_startup: bool,
+    pub show_splash_on_launch: bool,
     pub language: crate::i18n::Language,
     pub theme: crate::appearance::Theme,
 }
@@ -13,6 +14,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             check_on_startup: true,
+            show_splash_on_launch: true,
             language: crate::i18n::Language::default(),
             theme: crate::appearance::Theme::default(),
         }
@@ -63,6 +65,7 @@ mod tests {
     fn old_settings_keep_their_preference_and_gain_safe_appearance_defaults() {
         let settings: Settings = serde_json::from_str(r#"{"check_on_startup":false}"#).unwrap();
         assert!(!settings.check_on_startup);
+        assert!(settings.show_splash_on_launch);
         assert_eq!(settings.language, crate::i18n::Language::English);
         assert_eq!(settings.theme, crate::appearance::Theme::Dark);
         let future: Settings = serde_json::from_str(
@@ -70,6 +73,7 @@ mod tests {
         )
         .unwrap();
         assert!(!future.check_on_startup);
+        assert!(future.show_splash_on_launch);
         assert_eq!(future.language, crate::i18n::Language::English);
         assert_eq!(future.theme, crate::appearance::Theme::Dark);
         for language in crate::i18n::Language::ALL {
@@ -81,12 +85,14 @@ mod tests {
                     language,
                     theme,
                     check_on_startup: false,
+                    show_splash_on_launch: false,
                 };
                 let restored: Settings =
                     serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
                 assert_eq!(restored.language, language);
                 assert_eq!(restored.theme, theme);
                 assert!(!restored.check_on_startup);
+                assert!(!restored.show_splash_on_launch);
             }
         }
     }

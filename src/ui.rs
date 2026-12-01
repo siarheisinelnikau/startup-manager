@@ -51,7 +51,7 @@ pub struct Desktop {
     list_metrics: list::ListMetrics,
 }
 impl Desktop {
-    fn construct(ctx: &egui::Context, preview: bool) -> Self {
+    fn construct(ctx: &egui::Context, preview: bool, worker: Option<Worker>) -> Self {
         let loaded = if preview {
             Ok(Settings::default())
         } else {
@@ -66,12 +66,6 @@ impl Desktop {
                 ),
             )
         });
-        let worker = if preview {
-            None
-        } else {
-            let ctx = ctx.clone();
-            Some(Worker::start(move || ctx.request_repaint()))
-        };
         let mut result = Self {
             page: Page::Startup,
             query: String::new(),
@@ -105,7 +99,7 @@ impl Desktop {
             result.inventory.entries = model::screen_fixtures();
         } else {
             result.send(Command::Scan);
-            result.launching = result.busy;
+            result.launching = result.busy && result.settings.show_splash_on_launch;
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
@@ -115,10 +109,15 @@ impl Desktop {
         result
     }
     pub fn new(ctx: &egui::Context) -> Self {
-        Self::construct(ctx, false)
+        let wake = ctx.clone();
+        Self::construct(
+            ctx,
+            false,
+            Some(Worker::start(move || wake.request_repaint())),
+        )
     }
     pub fn preview(ctx: &egui::Context, screen: &str) -> Result<Self> {
-        let mut result = Self::construct(ctx, true);
+        let mut result = Self::construct(ctx, true, None);
         match screen {
             "splash" => result.launching = true,
             "selected"=>result.selected=Some("screen-1".into()),
@@ -462,6 +461,19 @@ impl Desktop {
             for backup in backups{egui::Frame::new().fill(colors.panel).corner_radius(8).inner_margin(16).show(ui,|ui|{ui.horizontal(|ui|{ui.vertical(|ui|{ui.label(RichText::new(&backup.entry.name).strong());ui.label(RichText::new(format!("{}  ·  {}  ·  {}",language.text(match backup.operation { Operation::Add => "Add", Operation::Disable => "Disable", Operation::Enable => "Enable", Operation::Delete => "Delete" }),language.text(backup.entry.source_name()),format_time(backup.timestamp))).size(12.).color(colors.muted));ui.label(RichText::new(match &backup.status{Status::Prepared=>language.text("Interrupted change — inspect the original location before recovery").into(),Status::Applied=>language.text("Backup available").into(),Status::Restored=>language.text("Restored").into(),Status::Failed(e)=>language.format("Action failed: {error}", &[("error",e.clone())])}).size(12.).color(if matches!(backup.status,Status::Failed(_)|Status::Prepared){colors.danger}else{colors.muted}));});ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add_enabled(!self.busy&&backup.status==Status::Applied,egui::Button::new(language.text("Restore"))).clicked(){self.send(Command::Restore(backup.id.clone()));}});});});ui.add_space(10.);}
         });
     }
+    fn save_preferences(&mut self) {
+        if !self.preview
+            && let Err(error) = settings::save(&self.settings)
+        {
+            self.message = Some((
+                true,
+                Message::formatted(
+                    "Settings could not be saved: {error}",
+                    &[("error", error.to_string())],
+                ),
+            ));
+        }
+    }
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let language = self.settings.language;
         let colors = self.settings.theme.colors();
@@ -511,17 +523,18 @@ impl Desktop {
         if previous != (self.settings.language, self.settings.theme) {
             theme(ui.ctx(), self.settings.theme);
             ui.ctx().request_repaint();
-            if !self.preview
-                && let Err(error) = settings::save(&self.settings)
-            {
-                self.message = Some((
-                    true,
-                    Message::formatted(
-                        "Settings could not be saved: {error}",
-                        &[("error", error.to_string())],
-                    ),
-                ));
-            }
+            self.save_preferences();
+        }
+        ui.add_space(8.);
+        if ui
+            .checkbox(
+                &mut self.settings.show_splash_on_launch,
+                language.text("Show splash screen on launch"),
+            )
+            .changed()
+        {
+            self.launching &= self.settings.show_splash_on_launch;
+            self.save_preferences();
         }
         ui.add_space(24.);
         egui::Frame::new()
@@ -543,16 +556,8 @@ impl Desktop {
                         language.text("Check for updates on startup"),
                     )
                     .changed()
-                    && !self.preview
-                    && let Err(e) = settings::save(&self.settings)
                 {
-                    self.message = Some((
-                        true,
-                        Message::formatted(
-                            "Settings could not be saved: {error}",
-                            &[("error", e.to_string())],
-                        ),
-                    ));
+                    self.save_preferences();
                 }
                 ui.label(
                     RichText::new(language.text(
@@ -794,6 +799,101 @@ fn browse_executable(language: Language) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splash_checkbox_persists_both_launch_behaviors() {
+        let profile =
+            std::env::temp_dir().join(format!("startup-manager-splash-{}", uuid::Uuid::new_v4()));
+        let directory = profile.join("StartupManager");
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("settings.json");
+        std::fs::write(&file, r#"{"check_on_startup":false,"theme":"light"}"#).unwrap();
+        for action in ["disable", "enable", "verify"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "ui::tests::splash_restart_probe"])
+                .env("LOCALAPPDATA", &profile)
+                .env("STARTUP_MANAGER_SPLASH_TEST", action)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{action} launch probe failed");
+        }
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        std::fs::remove_dir(profile).unwrap();
+    }
+
+    #[test]
+    #[ignore = "runs as a child with an isolated settings directory"]
+    fn splash_restart_probe() {
+        let action = std::env::var("STARTUP_MANAGER_SPLASH_TEST").unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (worker, scans) = Worker::pending_scan_fixture();
+        let mut desktop = Desktop::construct(&ctx, false, Some(worker));
+        assert!(matches!(scans.try_recv(), Ok(Command::Scan)));
+        assert!(desktop.busy);
+        assert!(!desktop.settings.check_on_startup);
+        assert_eq!(desktop.settings.theme, Theme::Light);
+        let expect_splash = action != "enable";
+        assert_eq!(desktop.settings.show_splash_on_launch, expect_splash);
+
+        let mut time = 0.;
+        let mut frame = |desktop: &mut Desktop, events| {
+            time += 1. / 60.;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120., 760.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| desktop.update(ctx),
+            )
+        };
+        let startup = frame(&mut desktop, vec![]);
+        let nodes = startup.platform_output.accesskit_update.unwrap().nodes;
+        let text = if expect_splash {
+            "Reading startup entries…"
+        } else {
+            "Reading startup locations…"
+        };
+        assert!(nodes.iter().any(|(_, node)| node.value() == Some(text)));
+        if action == "verify" {
+            return;
+        }
+
+        desktop.page = Page::Settings;
+        let settings = frame(&mut desktop, vec![]);
+        let target = settings
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find_map(|(id, node)| {
+                (node.role() == egui::accesskit::Role::CheckBox
+                    && node.label() == Some("Show splash screen on launch"))
+                .then_some(id)
+            })
+            .expect("accessible splash checkbox");
+        frame(
+            &mut desktop,
+            vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target,
+                    data: None,
+                },
+            )],
+        );
+        let persisted = settings::load().unwrap();
+        assert_eq!(persisted.show_splash_on_launch, !expect_splash);
+        assert!(!persisted.check_on_startup);
+        assert_eq!(persisted.theme, Theme::Light);
+    }
     #[test]
     fn readable_utc_history_dates() {
         assert_eq!(format_time(0), "1970-01-01  00:00 UTC");

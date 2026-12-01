@@ -31,6 +31,19 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    #[cfg(test)]
+    pub(crate) fn pending_scan_fixture() -> (Self, Receiver<Command>) {
+        let (commands, scans) = mpsc::channel();
+        let (_, responses) = mpsc::channel();
+        (
+            Self {
+                commands,
+                responses,
+            },
+            scans,
+        )
+    }
+
     pub(crate) fn start(notify: impl Fn() + Send + 'static) -> Self {
         let (commands, incoming) = mpsc::channel();
         let (outgoing, responses) = mpsc::channel();

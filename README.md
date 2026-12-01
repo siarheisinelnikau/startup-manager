@@ -25,13 +25,15 @@ This is an on-demand management window. Closing exits the application; it does n
 
 ## Everyday use
 
-1. Open `StartupManager-v0.3.0.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
+1. Open `StartupManager-v0.3.1.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
 2. Select an entry to inspect its command/location and access **Copy details** or **Remove…**. **Close details** gives the entire list its height again.
 3. Use **History → Restore** to undo a recorded change. Location notices open from the compact toolbar without taking permanent space from the list.
 
 ![Selected startup entry with its original command and recovery-backed removal](docs/screenshots/v0.3.0/selected.png)
 
 ![Startup Manager loading the first startup inventory](docs/screenshots/v0.3.0/splash.png)
+
+Turn off **Show splash screen on launch** in **Settings → Appearance** to open the startup list immediately while the scan runs. The splash is enabled by default.
 
 For protected tasks, all-user registry values and service changes, start the application with Windows' **Run as administrator**. Access failures are shown inline; the app does not silently elevate.
 
@@ -57,7 +59,7 @@ The application uses the sibling **rust-auto-updator** core. Settings shows the 
 
 The updater selects `StartupManager-vVERSION.exe` and `SHA256SUMS.txt` from this project's canonical GitHub release, verifies the asset, preserves application data, replaces the EXE after exit and restarts. Installation waits for pending startup mutations. No authentication token is required for public release checks. An unpublished repository or missing release is an unavailable update source, not an up-to-date result.
 
-![Settings with version, startup-check preference and update action](docs/screenshots/v0.3.0/settings.png)
+![Settings with the splash screen preference, installed version and update controls](docs/screenshots/v0.3.1/settings.png)
 
 Settings captured in isolated demo mode; network requests and installation are deliberately disabled in that mode. Online checks require a published release in the canonical repository.
 
@@ -78,7 +80,7 @@ cargo test --locked
 ./scripts/package.ps1
 ```
 
-Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.3.0.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
+Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.3.1.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
 
 Refresh dependency license attribution with `python scripts/notices.py`. The [0.2.0 verification record](docs/VERIFICATION-v0.2.0.md) documents the earlier release baseline.
 
@@ -86,16 +88,16 @@ Refresh dependency license attribution with `python scripts/notices.py`. The [0.
 
 ```powershell
 # Read-only inventory; output may include local commands and account paths.
-./dist/StartupManager-v0.3.0.exe --inventory
+./dist/StartupManager-v0.3.1.exe --inventory
 
 # Production UI and rasterizer, bounded render-save-exit, isolated example data.
-./dist/StartupManager-v0.3.0.exe --capture E:\captures\startup.png startup
-./dist/StartupManager-v0.3.0.exe --capture E:\captures\settings.png settings
-./dist/StartupManager-v0.3.0.exe --capture E:\captures\splash.png splash
-./dist/StartupManager-v0.3.0.exe --capture E:\captures\compact.png startup 1 900 620
+./dist/StartupManager-v0.3.1.exe --capture E:\captures\startup.png startup
+./dist/StartupManager-v0.3.1.exe --capture E:\captures\settings.png settings
+./dist/StartupManager-v0.3.1.exe --capture E:\captures\splash.png splash
+./dist/StartupManager-v0.3.1.exe --capture E:\captures\compact.png startup 1 900 620
 
 # Finite native visible/settings/hidden/restore test with counters and CPU samples.
-./dist/StartupManager-v0.3.0.exe --verify-rendering E:\captures\rendering.json
+./dist/StartupManager-v0.3.1.exe --verify-rendering E:\captures\rendering.json
 
 # Explicit OS integration test: one disposable scheduled task, with no triggers.
 cargo test native_task_enable_undo_delete_restore_and_conflict_check -- --ignored

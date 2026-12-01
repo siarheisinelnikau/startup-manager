@@ -1,4 +1,8 @@
-# Startup Manager 0.3.0
+# Startup Manager 0.3.1
+
+See the [0.3.1 release notes](release/notes/0.3.1.md) for the new splash screen preference.
+
+## Startup Manager 0.3.0
 
 See the [0.3.0 release notes](release/notes/0.3.0.md) for the first-scan loading screen, refreshed application icon, and relaunch fixes.
 
