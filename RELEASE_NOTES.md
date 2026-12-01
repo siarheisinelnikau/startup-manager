@@ -1,4 +1,8 @@
-# Startup Manager 0.3.1
+# Startup Manager 0.4.0
+
+See the [0.4.0 release notes](release/notes/0.4.0.md) for the animated launch scene, skip controls and Windows reduced-motion support.
+
+## Startup Manager 0.3.1
 
 See the [0.3.1 release notes](release/notes/0.3.1.md) for the new splash screen preference.
 

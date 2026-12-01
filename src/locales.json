@@ -1,4 +1,18 @@
 {
+  "Opening the startup list…": [
+    "Открываем список автозагрузки…",
+    "Ouverture de la liste de démarrage…",
+    "Autostartliste wird geöffnet…",
+    "Abriendo la lista de inicio…",
+    "Apertura dell’elenco di avvio…"
+  ],
+  "Skip intro": [
+    "Пропустить заставку",
+    "Passer l’introduction",
+    "Intro überspringen",
+    "Omitir introducción",
+    "Salta introduzione"
+  ],
   "Show splash screen on launch": [
     "Показывать заставку при запуске",
     "Afficher l’écran de démarrage au lancement",

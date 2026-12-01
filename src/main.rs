@@ -10,6 +10,7 @@ mod icons;
 mod instance;
 mod inventory_worker;
 mod model;
+mod recording;
 mod registry;
 mod repaint;
 mod settings;
@@ -63,6 +64,7 @@ fn run() -> anyhow::Result<()> {
             args.get(2)
                 .ok_or_else(|| anyhow::anyhow!("Expected report path"))?
                 .into(),
+            args.get(3).map(Into::into),
         ),
         Some("--inventory") => {
             let report = windows_sources::scan()?;

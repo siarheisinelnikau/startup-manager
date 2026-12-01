@@ -34,7 +34,7 @@ pub struct Desktop {
     updates: Controller,
     worker: Option<Worker>,
     busy: bool,
-    launching: bool,
+    splash: Option<launch::Splash>,
     brand: egui::TextureHandle,
     message: Option<(bool, Message)>,
     preview: bool,
@@ -51,7 +51,7 @@ pub struct Desktop {
     list_metrics: list::ListMetrics,
 }
 impl Desktop {
-    fn construct(ctx: &egui::Context, preview: bool, worker: Option<Worker>) -> Self {
+    fn construct(ctx: &egui::Context, preview: bool, worker: Option<Worker>, motion: bool) -> Self {
         let loaded = if preview {
             Ok(Settings::default())
         } else {
@@ -77,7 +77,7 @@ impl Desktop {
             updates: updater::start(ctx.clone(), preview),
             worker,
             busy: false,
-            launching: false,
+            splash: None,
             brand: crate::branding::load_mark(ctx),
             message,
             preview,
@@ -99,7 +99,9 @@ impl Desktop {
             result.inventory.entries = model::screen_fixtures();
         } else {
             result.send(Command::Scan);
-            result.launching = result.busy && result.settings.show_splash_on_launch;
+            if result.settings.show_splash_on_launch && motion {
+                result.splash = Some(launch::Splash::live(ctx, &result.brand));
+            }
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
@@ -114,12 +116,15 @@ impl Desktop {
             ctx,
             false,
             Some(Worker::start(move || wake.request_repaint())),
+            launch::system_motion(),
         )
     }
     pub fn preview(ctx: &egui::Context, screen: &str) -> Result<Self> {
-        let mut result = Self::construct(ctx, true, None);
+        let mut result = Self::construct(ctx, true, None, false);
         match screen {
-            "splash" => result.launching = true,
+            "splash-opening" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.)),
+            "splash" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.64)),
+            "splash-handoff" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.89)),
             "selected"=>result.selected=Some("screen-1".into()),
             "many"=>{
                 let template=result.inventory.entries.clone();
@@ -156,7 +161,16 @@ impl Desktop {
         self.settings.theme = selected;
         theme(ctx, selected);
     }
-    pub fn use_live_preview_clock(&mut self) {}
+    pub fn start_preview_splash(&mut self, ctx: &egui::Context) {
+        assert!(
+            self.preview,
+            "Launch diagnostics require an isolated preview"
+        );
+        self.splash = Some(launch::Splash::live(ctx, &self.brand));
+    }
+    pub fn showing_splash(&self) -> bool {
+        self.splash.is_some()
+    }
     pub fn diagnostic_settings(&mut self) {
         if self.preview {
             self.page = Page::Settings;
@@ -212,7 +226,6 @@ impl Desktop {
         if let Some(worker) = &self.worker {
             while let Ok(response) = worker.try_response() {
                 self.busy = false;
-                self.launching = false;
                 changed = true;
                 self.message = match response.result {
                     Ok(()) if response.mutated => {
@@ -322,6 +335,7 @@ impl Desktop {
                 if previous != self.page {
                     self.query.clear();
                     self.selected = None;
+                    self.splash = None;
                 }
             });
         self.details_panel(ctx);
@@ -338,8 +352,7 @@ impl Desktop {
                         .show(ui, |ui| self.settings_ui(ui));
                 }
                 Page::History => self.history_ui(ui),
-                _ if self.launching => launch::show(ui, &self.brand, language, &colors),
-                _ => self.entries_ui(ui),
+                _ => self.startup_ui(ui, language, &colors),
             });
         if self.warnings_open {
             egui::Window::new(language.text("Startup locations"))
@@ -427,6 +440,47 @@ impl Desktop {
         if self.exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    fn startup_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        language: Language,
+        colors: &crate::appearance::Colors,
+    ) {
+        let bounds = ui.available_rect_before_wrap();
+        if self.splash.is_some()
+            && ui.ctx().input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+                    || (i.pointer.primary_clicked()
+                        && i.pointer.interact_pos().is_some_and(|p| bounds.contains(p)))
+            })
+        {
+            self.splash = None;
+        }
+        if let Some(frame) = self
+            .splash
+            .as_mut()
+            .and_then(|splash| splash.frame(ui.ctx()))
+        {
+            if frame.handing_off() {
+                ui.scope(|ui| {
+                    ui.disable();
+                    self.entries_ui(ui);
+                });
+            }
+            if let Some(splash) = &self.splash
+                && splash.show(ui, bounds, frame, language, colors, self.busy)
+            {
+                self.splash = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        self.splash = None;
+        self.entries_ui(ui);
     }
     fn heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
         let colors = if ui.visuals().dark_mode {
@@ -533,7 +587,9 @@ impl Desktop {
             )
             .changed()
         {
-            self.launching &= self.settings.show_splash_on_launch;
+            if !self.settings.show_splash_on_launch {
+                self.splash = None;
+            }
             self.save_preferences();
         }
         ui.add_space(24.);
@@ -808,7 +864,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let file = directory.join("settings.json");
         std::fs::write(&file, r#"{"check_on_startup":false,"theme":"light"}"#).unwrap();
-        for action in ["disable", "enable", "verify"] {
+        for action in ["disable", "enable", "verify", "reduce"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--ignored", "--exact", "ui::tests::splash_restart_probe"])
                 .env("LOCALAPPDATA", &profile)
@@ -829,13 +885,14 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let (worker, scans) = Worker::pending_scan_fixture();
-        let mut desktop = Desktop::construct(&ctx, false, Some(worker));
+        let motion = action != "reduce";
+        let mut desktop = Desktop::construct(&ctx, false, Some(worker), motion);
         assert!(matches!(scans.try_recv(), Ok(Command::Scan)));
         assert!(desktop.busy);
         assert!(!desktop.settings.check_on_startup);
         assert_eq!(desktop.settings.theme, Theme::Light);
-        let expect_splash = action != "enable";
-        assert_eq!(desktop.settings.show_splash_on_launch, expect_splash);
+        let preference = action != "enable";
+        assert_eq!(desktop.settings.show_splash_on_launch, preference);
 
         let mut time = 0.;
         let mut frame = |desktop: &mut Desktop, events| {
@@ -855,13 +912,13 @@ mod tests {
         };
         let startup = frame(&mut desktop, vec![]);
         let nodes = startup.platform_output.accesskit_update.unwrap().nodes;
-        let text = if expect_splash {
+        let text = if preference && motion {
             "Reading startup entries…"
         } else {
             "Reading startup locations…"
         };
         assert!(nodes.iter().any(|(_, node)| node.value() == Some(text)));
-        if action == "verify" {
+        if matches!(action.as_str(), "verify" | "reduce") {
             return;
         }
 
@@ -890,9 +947,107 @@ mod tests {
             )],
         );
         let persisted = settings::load().unwrap();
-        assert_eq!(persisted.show_splash_on_launch, !expect_splash);
+        assert_eq!(persisted.show_splash_on_launch, !preference);
         assert!(!persisted.check_on_startup);
         assert_eq!(persisted.theme, Theme::Light);
+    }
+
+    #[test]
+    fn ready_inventory_animates_then_accepts_input_without_waiting() {
+        let ctx = egui::Context::default();
+        let mut desktop = Desktop::preview(&ctx, "startup").unwrap();
+        let run = |desktop: &mut Desktop, time: f64, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120., 760.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| desktop.update(ctx),
+            )
+        };
+        desktop.start_preview_splash(&ctx);
+        let opening = run(&mut desktop, 1., vec![]);
+        assert!(desktop.showing_splash() && !desktop.busy);
+        let reveal = run(&mut desktop, 1.65, vec![]);
+        assert!(desktop.showing_splash());
+        assert_ne!(opening.shapes, reveal.shapes);
+        run(&mut desktop, 2.12, vec![]);
+        assert!(desktop.showing_splash());
+        assert_eq!(desktop.capture_metrics()["list"]["total_rows"], 13);
+        run(&mut desktop, 2.3, vec![]);
+        assert!(!desktop.showing_splash());
+
+        desktop.start_preview_splash(&ctx);
+        run(&mut desktop, 3., vec![]);
+        run(
+            &mut desktop,
+            3.1,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!desktop.showing_splash());
+
+        desktop.start_preview_splash(&ctx);
+        run(&mut desktop, 4., vec![]);
+        // The scene covers this position in the ordinary toolbar.
+        let pos = egui::pos2(1060., 67.);
+        run(
+            &mut desktop,
+            4.1,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(desktop.showing_splash());
+        run(
+            &mut desktop,
+            4.12,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!desktop.showing_splash());
+        assert!(!desktop.add_open);
+
+        desktop.start_preview_splash(&ctx);
+        run(&mut desktop, 5., vec![]);
+        let pos = egui::pos2(1072., 20.);
+        for (time, pressed) in [(5.05, true), (5.1, false)] {
+            run(
+                &mut desktop,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(desktop.page == Page::Settings);
+        assert!(!desktop.showing_splash());
     }
     #[test]
     fn readable_utc_history_dates() {

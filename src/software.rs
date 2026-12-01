@@ -1,6 +1,7 @@
 //! egui -> CPU rasterizer -> retained bitmap -> Win32 GDI. No graphics API context.
 use crate::{
     instance::Instance,
+    recording::LaunchRecording,
     repaint::{Repaint, SceneCache},
     ui::Desktop,
 };
@@ -52,6 +53,7 @@ struct Canvas {
     size: [u32; 2],
     occluded: bool,
     needs_exposure: bool,
+    splash_presented_at: Option<Instant>,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -77,6 +79,8 @@ struct Counters {
     input_events: AtomicU64,
     visible: AtomicBool,
     phase: AtomicU64,
+    splash_presents: AtomicU64,
+    splash_visible_micros: AtomicU64,
 }
 
 struct Host<'a> {
@@ -92,6 +96,7 @@ struct Host<'a> {
     frame_interval: Duration,
     urgent: bool,
     fixture: bool,
+    recording: Option<LaunchRecording>,
 }
 impl Host<'_> {
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -138,7 +143,7 @@ impl Host<'_> {
             Desktop::new(&self.ctx)
         };
         if self.fixture {
-            desktop.use_live_preview_clock();
+            desktop.start_preview_splash(&self.ctx);
         }
         self.canvas = Some(Canvas {
             surface,
@@ -153,6 +158,7 @@ impl Host<'_> {
             size: [0, 0],
             occluded: false,
             needs_exposure: true,
+            splash_presented_at: None,
         });
         if !self.fixture {
             crate::updater::cleanup_pending();
@@ -310,6 +316,24 @@ impl Host<'_> {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             canvas.needs_exposure = false;
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
+            if self.fixture {
+                let presented = Instant::now();
+                let showing_splash = canvas.desktop.showing_splash();
+                if showing_splash {
+                    canvas.splash_presented_at.get_or_insert(presented);
+                    self.counters
+                        .splash_presents
+                        .fetch_add(1, Ordering::Relaxed);
+                } else if let Some(start) = canvas.splash_presented_at.take() {
+                    self.counters.splash_visible_micros.store(
+                        presented.duration_since(start).as_micros() as u64,
+                        Ordering::Relaxed,
+                    );
+                }
+                if changed && let Some(recording) = &mut self.recording {
+                    recording.present(presented, showing_splash, size, &canvas.pixels);
+                }
+            }
             if !changed {
                 self.counters.cache_presents.fetch_add(1, Ordering::Relaxed);
             }
@@ -498,12 +522,20 @@ impl ApplicationHandler<Event> for Host<'_> {
 }
 
 pub fn run(instance: &Instance) -> Result<()> {
-    run_internal(Some(instance), None)
+    run_internal(Some(instance), None, None)
 }
-pub fn verify(path: PathBuf) -> Result<()> {
-    run_internal(None, Some(path))
+pub fn verify(path: PathBuf, recording: Option<PathBuf>) -> Result<()> {
+    run_internal(
+        None,
+        Some(path),
+        recording.map(LaunchRecording::new).transpose()?,
+    )
 }
-fn run_internal(instance: Option<&Instance>, diagnostic_path: Option<PathBuf>) -> Result<()> {
+fn run_internal(
+    instance: Option<&Instance>,
+    diagnostic_path: Option<PathBuf>,
+    recording: Option<LaunchRecording>,
+) -> Result<()> {
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let activation_proxy = proxy.clone();
@@ -539,11 +571,15 @@ fn run_internal(instance: Option<&Instance>, diagnostic_path: Option<PathBuf>) -
         frame_interval: Duration::from_secs_f64(1. / 60.),
         urgent: false,
         fixture,
+        recording,
     };
     event_loop.run_app(&mut host)?;
     drop(diagnostics);
     if let Some(error) = host.error {
         anyhow::bail!(error);
+    }
+    if let Some(recording) = host.recording {
+        recording.write()?;
     }
     Ok(())
 }
@@ -601,7 +637,7 @@ impl Diagnostics {
                 previous_ui = ui;
                 previous_raster = raster;
                 previous_presents = presents;
-                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"samples":samples});
+                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_micros.load(Ordering::Relaxed) as f64 / 1000.,"samples":samples});
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
