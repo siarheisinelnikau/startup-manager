@@ -35,6 +35,7 @@ pub struct Desktop {
     worker: Option<Worker>,
     busy: bool,
     splash: Option<launch::Splash>,
+    drew_splash: bool,
     brand: egui::TextureHandle,
     message: Option<(bool, Message)>,
     preview: bool,
@@ -51,12 +52,13 @@ pub struct Desktop {
     list_metrics: list::ListMetrics,
 }
 impl Desktop {
-    fn construct(ctx: &egui::Context, preview: bool, worker: Option<Worker>, motion: bool) -> Self {
-        let loaded = if preview {
-            Ok(Settings::default())
-        } else {
-            settings::load()
-        };
+    fn construct(
+        ctx: &egui::Context,
+        preview: bool,
+        worker: Option<Worker>,
+        motion: bool,
+        loaded: Result<Settings>,
+    ) -> Self {
         let message = loaded.as_ref().err().map(|e| {
             (
                 true,
@@ -78,6 +80,7 @@ impl Desktop {
             worker,
             busy: false,
             splash: None,
+            drew_splash: false,
             brand: crate::branding::load_mark(ctx),
             message,
             preview,
@@ -99,32 +102,37 @@ impl Desktop {
             result.inventory.entries = model::screen_fixtures();
         } else {
             result.send(Command::Scan);
-            if result.settings.show_splash_on_launch && motion {
-                result.splash = Some(launch::Splash::live(ctx, &result.brand));
-            }
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
                 ctx.request_repaint();
             });
         }
+        if result.settings.show_splash_on_launch && motion {
+            result.splash = Some(launch::Splash::live(ctx));
+        }
         result
     }
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, sample_entries: bool) -> Self {
         let wake = ctx.clone();
-        Self::construct(
+        let mut result = Self::construct(
             ctx,
-            false,
-            Some(Worker::start(move || wake.request_repaint())),
+            sample_entries,
+            (!sample_entries).then(|| Worker::start(move || wake.request_repaint())),
             launch::system_motion(),
-        )
+            settings::load(),
+        );
+        if sample_entries {
+            result.icons.preview(ctx, &result.inventory.entries);
+        }
+        result
     }
     pub fn preview(ctx: &egui::Context, screen: &str) -> Result<Self> {
-        let mut result = Self::construct(ctx, true, None, false);
+        let mut result = Self::construct(ctx, true, None, false, Ok(Settings::default()));
         match screen {
-            "splash-opening" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.)),
-            "splash" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.64)),
-            "splash-handoff" => result.splash = Some(launch::Splash::frozen(ctx, &result.brand, 0.89)),
+            "splash-opening" => result.splash = Some(launch::Splash::frozen(ctx, 0.)),
+            "splash" => result.splash = Some(launch::Splash::frozen(ctx, 0.64)),
+            "splash-handoff" => result.splash = Some(launch::Splash::frozen(ctx, 0.86)),
             "selected"=>result.selected=Some("screen-1".into()),
             "many"=>{
                 let template=result.inventory.entries.clone();
@@ -166,10 +174,19 @@ impl Desktop {
             self.preview,
             "Launch diagnostics require an isolated preview"
         );
-        self.splash = Some(launch::Splash::live(ctx, &self.brand));
+        self.splash = Some(launch::Splash::live(ctx));
     }
+    #[cfg(test)]
     pub fn showing_splash(&self) -> bool {
         self.splash.is_some()
+    }
+    pub fn drew_splash(&self) -> bool {
+        self.drew_splash
+    }
+    pub fn present_splash(&mut self, time: f64) {
+        if let Some(splash) = &mut self.splash {
+            splash.presented(time);
+        }
     }
     pub fn diagnostic_settings(&mut self) {
         if self.preview {
@@ -294,6 +311,7 @@ impl Desktop {
         serde_json::json!({"list":self.list_metrics,"resolved_native_icons":self.icons.resolved_count()})
     }
     pub fn update(&mut self, ctx: &egui::Context) {
+        self.drew_splash = false;
         let language = self.settings.language;
         let colors = self.settings.theme.colors();
         egui::TopBottomPanel::top("navigation")
@@ -462,9 +480,10 @@ impl Desktop {
         }
         if let Some(frame) = self
             .splash
-            .as_mut()
+            .as_ref()
             .and_then(|splash| splash.frame(ui.ctx()))
         {
+            self.drew_splash = true;
             if frame.handing_off() {
                 ui.scope(|ui| {
                     ui.disable();
@@ -886,7 +905,7 @@ mod tests {
         ctx.enable_accesskit();
         let (worker, scans) = Worker::pending_scan_fixture();
         let motion = action != "reduce";
-        let mut desktop = Desktop::construct(&ctx, false, Some(worker), motion);
+        let mut desktop = Desktop::construct(&ctx, false, Some(worker), motion, settings::load());
         assert!(matches!(scans.try_recv(), Ok(Command::Scan)));
         assert!(desktop.busy);
         assert!(!desktop.settings.check_on_startup);
@@ -973,20 +992,24 @@ mod tests {
         desktop.start_preview_splash(&ctx);
         let opening = run(&mut desktop, 1., vec![]);
         assert!(desktop.showing_splash() && !desktop.busy);
-        let reveal = run(&mut desktop, 1.65, vec![]);
+        // Layout can run before Windows accepts a frame. It must not advance the intro.
+        let before_present = run(&mut desktop, 4., vec![]);
+        assert_eq!(opening.shapes, before_present.shapes);
+        desktop.present_splash(4.);
+        let reveal = run(&mut desktop, 4.65, vec![]);
         assert!(desktop.showing_splash());
         assert_ne!(opening.shapes, reveal.shapes);
-        run(&mut desktop, 2.12, vec![]);
+        run(&mut desktop, 5.67, vec![]);
         assert!(desktop.showing_splash());
         assert_eq!(desktop.capture_metrics()["list"]["total_rows"], 13);
-        run(&mut desktop, 2.3, vec![]);
+        run(&mut desktop, 5.98, vec![]);
         assert!(!desktop.showing_splash());
 
         desktop.start_preview_splash(&ctx);
-        run(&mut desktop, 3., vec![]);
+        run(&mut desktop, 6., vec![]);
         run(
             &mut desktop,
-            3.1,
+            6.1,
             vec![egui::Event::Key {
                 key: egui::Key::Escape,
                 physical_key: Some(egui::Key::Escape),
@@ -998,12 +1021,12 @@ mod tests {
         assert!(!desktop.showing_splash());
 
         desktop.start_preview_splash(&ctx);
-        run(&mut desktop, 4., vec![]);
+        run(&mut desktop, 7., vec![]);
         // The scene covers this position in the ordinary toolbar.
         let pos = egui::pos2(1060., 67.);
         run(
             &mut desktop,
-            4.1,
+            7.1,
             vec![
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
@@ -1017,7 +1040,7 @@ mod tests {
         assert!(desktop.showing_splash());
         run(
             &mut desktop,
-            4.12,
+            7.12,
             vec![egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
@@ -1029,9 +1052,9 @@ mod tests {
         assert!(!desktop.add_open);
 
         desktop.start_preview_splash(&ctx);
-        run(&mut desktop, 5., vec![]);
+        run(&mut desktop, 8., vec![]);
         let pos = egui::pos2(1072., 20.);
-        for (time, pressed) in [(5.05, true), (5.1, false)] {
+        for (time, pressed) in [(8.05, true), (8.1, false)] {
             run(
                 &mut desktop,
                 time,

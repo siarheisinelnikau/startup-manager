@@ -79,6 +79,7 @@ struct Counters {
     input_events: AtomicU64,
     visible: AtomicBool,
     phase: AtomicU64,
+    activations: AtomicU64,
     splash_presents: AtomicU64,
     splash_visible_micros: AtomicU64,
 }
@@ -93,9 +94,11 @@ struct Host<'a> {
     counters: Arc<Counters>,
     error: Option<String>,
     next_frame: Instant,
+    clock: Instant,
     frame_interval: Duration,
     urgent: bool,
     fixture: bool,
+    diagnostics: bool,
     recording: Option<LaunchRecording>,
 }
 impl Host<'_> {
@@ -136,11 +139,10 @@ impl Host<'_> {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         }
         self.frame_interval = monitor_interval(&window);
-        window.set_visible(true);
         let mut desktop = if self.fixture {
             Desktop::preview(&self.ctx, "startup")?
         } else {
-            Desktop::new(&self.ctx)
+            Desktop::new(&self.ctx, self.recording.is_some())
         };
         if self.fixture {
             desktop.start_preview_splash(&self.ctx);
@@ -148,7 +150,7 @@ impl Host<'_> {
         self.canvas = Some(Canvas {
             surface,
             _context: context,
-            window,
+            window: window.clone(),
             input,
             desktop,
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
@@ -160,6 +162,7 @@ impl Host<'_> {
             needs_exposure: true,
             splash_presented_at: None,
         });
+        window.set_visible(true);
         if !self.fixture {
             crate::updater::cleanup_pending();
         }
@@ -206,6 +209,7 @@ impl Host<'_> {
         if let Some(instance) = self.instance {
             instance.acknowledge()?;
         }
+        self.counters.activations.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -236,7 +240,8 @@ impl Host<'_> {
                 .entry(egui::ViewportId::ROOT)
                 .or_default();
             egui_winit::update_viewport_info(info, &self.ctx, &canvas.window, false);
-            let input = canvas.input.take_egui_input(&canvas.window);
+            let mut input = canvas.input.take_egui_input(&canvas.window);
+            input.time = Some(self.clock.elapsed().as_secs_f64());
             let output = self.ctx.run(input, |ctx| canvas.desktop.update(ctx));
             self.counters.ui.fetch_add(1, Ordering::Relaxed);
             canvas
@@ -316,9 +321,14 @@ impl Host<'_> {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             canvas.needs_exposure = false;
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
-            if self.fixture {
-                let presented = Instant::now();
-                let showing_splash = canvas.desktop.showing_splash();
+            let presented = Instant::now();
+            let showing_splash = canvas.desktop.drew_splash();
+            if showing_splash {
+                canvas
+                    .desktop
+                    .present_splash(presented.duration_since(self.clock).as_secs_f64());
+            }
+            if self.diagnostics {
                 if showing_splash {
                     canvas.splash_presented_at.get_or_insert(presented);
                     self.counters
@@ -522,7 +532,17 @@ impl ApplicationHandler<Event> for Host<'_> {
 }
 
 pub fn run(instance: &Instance) -> Result<()> {
-    run_internal(Some(instance), None, None)
+    let report = std::env::var_os("STARTUP_MANAGER_LAUNCH_REPORT").map(PathBuf::from);
+    let frames = std::env::var_os("STARTUP_MANAGER_LAUNCH_FRAMES").map(PathBuf::from);
+    anyhow::ensure!(
+        frames.is_none() || report.is_some(),
+        "Launch frame recording requires a launch report path"
+    );
+    run_internal(
+        Some(instance),
+        report,
+        frames.map(LaunchRecording::new).transpose()?,
+    )
 }
 pub fn verify(path: PathBuf, recording: Option<PathBuf>) -> Result<()> {
     run_internal(
@@ -544,7 +564,8 @@ fn run_internal(
             instance.listen(move || activation_proxy.send_event(Event::Activate).is_ok())
         })
         .transpose()?;
-    let fixture = diagnostic_path.is_some();
+    let diagnostics_enabled = diagnostic_path.is_some();
+    let fixture = instance.is_none();
     let ctx = egui::Context::default();
     let repaint_proxy = proxy.clone();
     ctx.set_request_repaint_callback(move |info| {
@@ -556,8 +577,10 @@ fn run_internal(
         }
     });
     let counters = Arc::new(Counters::default());
-    let diagnostics = diagnostic_path
-        .map(|path| Diagnostics::start(path, counters.clone(), proxy.clone(), Some(36), true));
+    let diagnostics = diagnostic_path.map(|path| {
+        let timeout = if fixture { 36 } else { 12 };
+        Diagnostics::start(path, counters.clone(), proxy.clone(), timeout, fixture)
+    });
     let mut host = Host {
         ctx,
         proxy,
@@ -568,9 +591,11 @@ fn run_internal(
         counters,
         error: None,
         next_frame: Instant::now(),
+        clock: Instant::now(),
         frame_interval: Duration::from_secs_f64(1. / 60.),
         urgent: false,
         fixture,
+        diagnostics: diagnostics_enabled,
         recording,
     };
     event_loop.run_app(&mut host)?;
@@ -602,7 +627,7 @@ impl Diagnostics {
         path: PathBuf,
         counters: Arc<Counters>,
         proxy: EventLoopProxy<Event>,
-        duration: Option<u64>,
+        duration: u64,
         lifecycle: bool,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -637,7 +662,7 @@ impl Diagnostics {
                 previous_ui = ui;
                 previous_raster = raster;
                 previous_presents = presents;
-                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_micros.load(Ordering::Relaxed) as f64 / 1000.,"samples":samples});
+                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"activations":counters.activations.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_micros.load(Ordering::Relaxed) as f64 / 1000.,"samples":samples});
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -670,7 +695,7 @@ impl Diagnostics {
                         lifecycle_phase += 1;
                     }
                 }
-                if duration.is_some_and(|seconds| start.elapsed().as_secs() >= seconds) {
+                if start.elapsed().as_secs() >= duration {
                     let _ = proxy.send_event(Event::DiagnosticExit);
                     break;
                 }

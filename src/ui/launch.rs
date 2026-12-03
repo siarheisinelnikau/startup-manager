@@ -1,48 +1,79 @@
 //! The finite launch scene shares the ordinary window and inventory worker.
 
 use crate::{appearance::Colors, branding::NAME, i18n::Language};
-use egui::{Color32, Context, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
+use egui::{
+    Align, Color32, Context, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
+};
 use std::{io::Cursor, time::Duration};
 
-// The final quarter is the handoff to the inventory. Thirty frames per second are
-// enough for the short scan while keeping the CPU renderer's workload bounded.
-const RUN_TIME: f64 = 1.24;
-const HANDOFF: f32 = 0.77;
+const RUN_TIME: f64 = 1.94;
+const HANDOFF: f32 = 0.74;
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const WHOLE_IMAGE: Rect = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+const STAGE: Color32 = Color32::from_rgb(15, 20, 36);
+const LIGHT: Color32 = Color32::from_rgb(165, 181, 244);
 
+#[derive(Debug)]
 enum Clock {
     Live(Option<f64>),
     Frozen(f32),
 }
 
 pub(super) struct Splash {
-    artwork: TextureHandle,
-    brand: TextureHandle,
+    deck: TextureHandle,
+    apps: [TextureHandle; 3],
     clock: Clock,
 }
 
 impl Splash {
-    pub(super) fn live(ctx: &Context, brand: &TextureHandle) -> Self {
+    fn new(ctx: &Context, clock: Clock) -> Self {
         Self {
-            artwork: load_artwork(ctx),
-            brand: brand.clone(),
-            clock: Clock::Live(None),
+            deck: load(
+                ctx,
+                "launch-deck",
+                include_bytes!("../../assets/launch-deck.png"),
+            ),
+            apps: [
+                load(
+                    ctx,
+                    "launch-browser",
+                    include_bytes!("../../assets/launch-browser.png"),
+                ),
+                load(
+                    ctx,
+                    "launch-files",
+                    include_bytes!("../../assets/launch-files.png"),
+                ),
+                load(
+                    ctx,
+                    "launch-music",
+                    include_bytes!("../../assets/launch-music.png"),
+                ),
+            ],
+            clock,
         }
     }
 
-    pub(super) fn frozen(ctx: &Context, brand: &TextureHandle, phase: f32) -> Self {
-        Self {
-            artwork: load_artwork(ctx),
-            brand: brand.clone(),
-            clock: Clock::Frozen(phase),
+    pub(super) fn live(ctx: &Context) -> Self {
+        Self::new(ctx, Clock::Live(None))
+    }
+
+    pub(super) fn frozen(ctx: &Context, phase: f32) -> Self {
+        Self::new(ctx, Clock::Frozen(phase))
+    }
+
+    pub(super) fn presented(&mut self, time: f64) {
+        if let Clock::Live(start) = &mut self.clock {
+            start.get_or_insert(time);
         }
     }
 
-    pub(super) fn frame(&mut self, ctx: &Context) -> Option<Frame> {
-        let progress = match &mut self.clock {
+    pub(super) fn frame(&self, ctx: &Context) -> Option<Frame> {
+        let progress = match self.clock {
+            Clock::Frozen(progress) => progress,
             Clock::Live(start) => {
                 let (now, predicted_dt) = ctx.input(|input| (input.time, input.predicted_dt));
-                let elapsed = now - *start.get_or_insert(now);
+                let elapsed = start.map_or(0., |start| (now - start).max(0.));
                 if elapsed >= RUN_TIME {
                     return None;
                 }
@@ -52,7 +83,6 @@ impl Splash {
                 ctx.request_repaint_after(wait + prediction);
                 (elapsed / RUN_TIME) as f32
             }
-            Clock::Frozen(progress) => *progress,
         };
         Some(Frame { progress })
     }
@@ -66,45 +96,41 @@ impl Splash {
         colors: &Colors,
         busy: bool,
     ) -> bool {
-        let curtain = frame.curtain(bounds);
+        let handoff = frame.handoff();
         let scene = Rect::from_center_size(
-            bounds.center() - vec2(0., frame.handoff() * 36.),
-            vec2(bounds.width().min(936.) - 24., 348.),
+            bounds.center() + vec2(0., handoff * bounds.height() * 0.53),
+            vec2(
+                bounds.width().min(944.) - 24.,
+                bounds.height().min(452.) - 16.,
+            ),
         );
-        let clip = curtain.intersect(ui.clip_rect());
         let previous_clip = ui.clip_rect();
-        ui.set_clip_rect(clip);
+        ui.set_clip_rect(previous_clip.intersect(frame.curtain(bounds)));
         let painter = ui.painter();
-        painter.rect_filled(curtain, 0, colors.bg);
+        painter.rect_filled(frame.curtain(bounds), 0, colors.bg);
         painter.rect(
             scene,
-            16,
-            colors.panel,
-            Stroke::new(1_f32, colors.border),
+            20,
+            STAGE,
+            Stroke::new(1_f32, LIGHT.gamma_multiply(0.35)),
             StrokeKind::Inside,
         );
 
-        let split = scene.left() + scene.width() * 0.44;
-        let image = Rect::from_min_max(
-            pos2(split + 8., scene.top() + 14.),
-            scene.right_bottom() - vec2(14., 14.),
-        );
-        self.paint_art(ui, image, frame);
-
-        let left = scene.left() + 34.;
         let line = |top, height| {
-            Rect::from_min_max(
-                pos2(left, scene.top() + top),
-                pos2(split - 16., scene.top() + top + height),
+            Rect::from_min_size(
+                pos2(scene.left() + 24., scene.top() + top),
+                vec2(scene.width() - 48., height),
             )
         };
         ui.put(
-            Rect::from_min_size(pos2(left, scene.top() + 45.), vec2(34., 34.)),
-            egui::Image::new((self.brand.id(), vec2(34., 34.))),
-        );
-        ui.put(
-            line(109., 53.),
-            egui::Label::new(RichText::new(NAME).size(37.).strong().color(colors.text)).wrap(),
+            line(21., 40.),
+            egui::Label::new(
+                RichText::new(NAME)
+                    .size(31.)
+                    .strong()
+                    .color(Color32::from_rgb(241, 244, 255)),
+            )
+            .halign(Align::Center),
         );
         let status = if busy {
             "Reading startup entries…"
@@ -112,84 +138,127 @@ impl Splash {
             "Opening the startup list…"
         };
         ui.put(
-            line(173., 46.),
+            line(62., 22.),
             egui::Label::new(
                 RichText::new(language.text(status))
-                    .size(16.)
-                    .color(colors.muted),
+                    .size(15.)
+                    .color(Color32::from_rgb(179, 190, 218)),
             )
-            .wrap(),
+            .halign(Align::Center),
         );
 
-        let queue = ui.painter();
-        for index in 0..3 {
-            let x = left + index as f32 * 33.;
-            let segment = Rect::from_min_size(pos2(x, scene.top() + 235.), vec2(25., 3.));
-            queue.rect_filled(segment, 2, colors.border);
-            let progress = ease((frame.progress * 5.2 - index as f32 * 0.67).clamp(0., 1.));
-            if progress > 0. {
-                queue.rect_filled(
-                    Rect::from_min_size(segment.min, vec2(segment.width() * progress, 3.)),
-                    2,
-                    colors.accent,
-                );
-            }
-        }
-        let skipped = ui
-            .put(
-                line(266., 38.),
-                egui::Button::new(language.text("Skip intro")),
-            )
-            .clicked();
+        let deck_width = scene.width() * (0.735 - handoff * 0.18);
+        let deck_height = (deck_width / 3.16).min(scene.height() * 0.51);
+        let deck = Rect::from_center_size(
+            pos2(scene.center().x, scene.top() + scene.height() * 0.59),
+            vec2(deck_width, deck_height * (1. - handoff * 0.26)),
+        );
+        self.paint_queue(ui, deck, frame);
+
+        let skipped = !frame.handing_off()
+            && ui
+                .put(
+                    Rect::from_center_size(
+                        pos2(scene.center().x, scene.bottom() - 34.),
+                        vec2(154., 30.),
+                    ),
+                    egui::Button::new(
+                        egui::RichText::new(language.text("Skip intro"))
+                            .color(Color32::from_rgb(226, 232, 252)),
+                    )
+                    .fill(Color32::from_rgb(27, 35, 57))
+                    .stroke(Stroke::new(1_f32, Color32::from_rgb(78, 91, 123))),
+                )
+                .clicked();
         ui.set_clip_rect(previous_clip);
         skipped
     }
 
-    fn paint_art(&self, ui: &Ui, image: Rect, frame: Frame) {
-        let reveal = ease(((frame.progress - 0.08) / 0.43).clamp(0., 1.));
-        let rail = Color32::from_rgb(146, 180, 246);
-        ui.painter()
-            .rect_filled(image, 12, Color32::from_rgb(13, 19, 34));
-        let edge = image.left() + image.width() * (0.66 + 0.34 * reveal);
-        let reveal_rect = Rect::from_min_max(image.min, pos2(edge, image.bottom()));
-        let aspect = self.artwork.size()[0] as f32 / self.artwork.size()[1] as f32;
-        let target = image.aspect_ratio();
-        let zoom = 0.94 + reveal * 0.06;
-        let crop = vec2((target / aspect).min(1.), (aspect / target).min(1.)) * zoom;
-        let pan = (vec2(1., 1.) - crop) * (0.68 - 0.30 * reveal);
-        let uv = Rect::from_min_size(pan.to_pos2(), crop);
-        let art = egui::epaint::RectShape::filled(image, 12, Color32::WHITE)
-            .with_texture(self.artwork.id(), uv);
-        let clip = ui.clip_rect().intersect(reveal_rect);
-        ui.painter().with_clip_rect(clip).add(art);
-
-        if reveal < 1. {
-            let inset = 24.;
-            let painter = ui.painter();
-            painter.line_segment(
-                [
-                    pos2(edge, image.top() + inset),
-                    pos2(edge, image.bottom() - inset),
-                ],
-                Stroke::new(1_f32, rail.gamma_multiply(0.66)),
-            );
-            let head = pos2(edge, image.top() + image.height() * (0.27 + 0.43 * reveal));
-            painter.circle_filled(head, 3., rail);
-        }
-        let queue = ease(((frame.progress - 0.26) / 0.43).clamp(0., 1.));
+    fn paint_queue(&self, ui: &Ui, deck: Rect, frame: Frame) {
         let painter = ui.painter();
-        let center = pos2(image.center().x, image.bottom() - 23.);
-        for index in 0..3 {
-            let rise = (queue * 3. - index as f32).clamp(0., 1.);
-            let x = center.x - 26. + index as f32 * 26.;
-            let y = center.y + (1. - rise) * 7.;
-            let marker = Rect::from_center_size(pos2(x, y), vec2(16. + 5. * rise, 3.));
-            painter.rect_filled(marker, 2, rail.gamma_multiply(0.24 + 0.65 * rise));
+        painter.image(self.deck.id(), deck, WHOLE_IMAGE, Color32::WHITE);
+        let handoff = frame.handoff();
+        // Each window slides into its own bay, briefly lights it, then stays docked.
+        for (index, ((arrival, drift), sprite)) in [(0., -0.115), (0.215, 0.145), (0.43, 0.115)]
+            .into_iter()
+            .zip(&self.apps)
+            .enumerate()
+        {
+            let age = frame.progress - arrival;
+            if age < -0.045 {
+                continue;
+            }
+            let fly = smooth(age / 0.174);
+            let launch = smooth((age - 0.168) / 0.065);
+            let pulse = launch * (1. - smooth((age - 0.223) / 0.125));
+            let visibility = if index == 0 {
+                1.
+            } else {
+                smooth((age + 0.045) / 0.085)
+            };
+            let slot = pos2(
+                deck.left() + deck.width() * (0.19 + index as f32 * 0.31),
+                deck.center().y,
+            );
+            let size = deck.width() * (0.205 + (1. - fly) * 0.052 + pulse * 0.035);
+            let image = Rect::from_center_size(
+                slot + vec2(
+                    deck.width() * drift * (1. - fly),
+                    -deck.height() * (0.48 * (1. - fly) + pulse * 0.075),
+                ),
+                vec2(size, size / 1.37 * (1. - 0.35 * handoff)),
+            );
+            if launch > 0. {
+                let bay =
+                    Rect::from_center_size(slot, vec2(deck.width() * 0.257, deck.height() * 0.70));
+                painter.rect_stroke(
+                    bay,
+                    10,
+                    Stroke::new(
+                        1. + pulse * 2.,
+                        LIGHT.gamma_multiply(0.55 * launch + 0.45 * pulse),
+                    ),
+                    StrokeKind::Inside,
+                );
+            }
+            painter.image(
+                sprite.id(),
+                image,
+                WHOLE_IMAGE,
+                Color32::WHITE.gamma_multiply(visibility),
+            );
+            if launch > 0. {
+                let marker = pos2(slot.x + deck.width() * 0.111, slot.y + deck.height() * 0.26);
+                let radius = 8. + pulse * 3.;
+                painter.circle_filled(marker, radius, Color32::from_rgb(33, 54, 53));
+                painter.circle_stroke(
+                    marker,
+                    radius,
+                    Stroke::new(
+                        1_f32,
+                        Color32::from_rgb(154, 199, 183).gamma_multiply(launch),
+                    ),
+                );
+                painter.line_segment(
+                    [marker + vec2(-3.2, 0.), marker + vec2(-1., 2.4)],
+                    Stroke::new(
+                        1.5_f32,
+                        Color32::from_rgb(206, 229, 218).gamma_multiply(launch),
+                    ),
+                );
+                painter.line_segment(
+                    [marker + vec2(-1., 2.4), marker + vec2(3.4, -2.7)],
+                    Stroke::new(
+                        1.5_f32,
+                        Color32::from_rgb(206, 229, 218).gamma_multiply(launch),
+                    ),
+                );
+            }
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
     progress: f32,
 }
@@ -200,26 +269,26 @@ impl Frame {
     }
 
     fn handoff(self) -> f32 {
-        ease(((self.progress - HANDOFF) / (1. - HANDOFF)).clamp(0., 1.))
+        smooth((self.progress - HANDOFF) / (1. - HANDOFF))
     }
 
     fn curtain(self, bounds: Rect) -> Rect {
         Rect::from_min_max(
-            bounds.min,
             pos2(
-                bounds.right(),
-                bounds.bottom() - self.handoff() * bounds.height(),
+                bounds.left(),
+                bounds.top() + self.handoff() * bounds.height(),
             ),
+            bounds.max,
         )
     }
 }
 
-fn ease(t: f32) -> f32 {
+fn smooth(progress: f32) -> f32 {
+    let t = progress.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
-fn load_artwork(ctx: &Context) -> TextureHandle {
-    let bytes = include_bytes!("../../assets/launch-queue.png");
+fn load(ctx: &Context, name: &str, bytes: &[u8]) -> TextureHandle {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().expect("valid embedded launch artwork");
@@ -235,7 +304,7 @@ fn load_artwork(ctx: &Context) -> TextureHandle {
         }
         _ => unreachable!("launch artwork must be in color"),
     };
-    ctx.load_texture("launch-queue", image, egui::TextureOptions::LINEAR)
+    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
 pub(super) fn system_motion() -> bool {

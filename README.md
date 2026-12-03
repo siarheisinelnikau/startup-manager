@@ -25,17 +25,17 @@ This is an on-demand management window. Closing exits the application; it does n
 
 ## Everyday use
 
-1. Open `StartupManager-v0.4.0.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
+1. Open `StartupManager-v0.4.1.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
 2. Select an entry to inspect its command/location and access **Copy details** or **Remove…**. **Close details** gives the entire list its height again.
 3. Use **History → Restore** to undo a recorded change. Location notices open from the compact toolbar without taking permanent space from the list.
 
 ![Selected startup entry with its original command and recovery-backed removal](docs/screenshots/v0.3.0/selected.png)
 
-The startup animation opens with an illustrated queue, reveals the next app tile and then moves out of the way of the inventory. Select **Skip intro**, click the scene or press **Escape** to open the list immediately. Turn off **Show splash screen on launch** under **Settings → Appearance** to start with the list. The app also starts with the list when Windows animation effects are disabled.
+The startup animation queues a browser, a file window and a music player. They dock and light up one by one while the first scan runs, then the scene slides away to reveal the startup table. Select **Skip intro**, click the scene or press **Escape** to open the list immediately. Turn off **Show splash screen on launch** under **Settings → Appearance** to start with the list. The app also starts with the list when Windows animation effects are disabled.
 
 | Opening | Reveal | Handoff |
 | --- | --- | --- |
-| ![The launch queue begins to appear](docs/screenshots/v0.4.0/splash-opening.png) | ![The illuminated app tile is revealed](docs/screenshots/v0.4.0/splash.png) | ![The launch scene lifts to reveal startup items](docs/screenshots/v0.4.0/splash-handoff.png) |
+| ![A browser window approaches the launch queue](docs/screenshots/v0.4.1/splash-opening.png) | ![Three app windows have docked in the launch queue](docs/screenshots/v0.4.1/splash.png) | ![The startup table appears as the scene slides down](docs/screenshots/v0.4.1/splash-handoff.png) |
 
 For protected tasks, all-user registry values and service changes, start the application with Windows' **Run as administrator**. Access failures are shown inline; the app does not silently elevate.
 
@@ -61,7 +61,7 @@ The application uses the sibling **rust-auto-updator** core. Settings shows the 
 
 The updater selects `StartupManager-vVERSION.exe` and `SHA256SUMS.txt` from this project's canonical GitHub release, verifies the asset, preserves application data, replaces the EXE after exit and restarts. Installation waits for pending startup mutations. No authentication token is required for public release checks. An unpublished repository or missing release is an unavailable update source, not an up-to-date result.
 
-![Settings with the splash screen preference, installed version and update controls](docs/screenshots/v0.4.0/settings.png)
+![Settings with the splash screen preference, installed version and update controls](docs/screenshots/v0.4.1/settings.png)
 
 Settings captured in isolated demo mode; network requests and installation are deliberately disabled in that mode. Online checks require a published release in the canonical repository.
 
@@ -82,7 +82,7 @@ cargo test --locked
 ./scripts/package.ps1
 ```
 
-Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.4.0.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
+Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.4.1.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
 
 Refresh dependency license attribution with `python scripts/notices.py`. The [0.2.0 verification record](docs/VERIFICATION-v0.2.0.md) documents the earlier release baseline.
 
@@ -90,19 +90,19 @@ Refresh dependency license attribution with `python scripts/notices.py`. The [0.
 
 ```powershell
 # Read-only inventory; output may include local commands and account paths.
-./dist/StartupManager-v0.4.0.exe --inventory
+./dist/StartupManager-v0.4.1.exe --inventory
 
 # Production UI and rasterizer, bounded render-save-exit, isolated example data.
-./dist/StartupManager-v0.4.0.exe --capture E:\captures\startup.png startup
-./dist/StartupManager-v0.4.0.exe --capture E:\captures\settings.png settings
-./dist/StartupManager-v0.4.0.exe --capture E:\captures\splash.png splash
-./dist/StartupManager-v0.4.0.exe --capture E:\captures\compact.png startup 1 900 620
+./dist/StartupManager-v0.4.1.exe --capture E:\captures\startup.png startup
+./dist/StartupManager-v0.4.1.exe --capture E:\captures\settings.png settings
+./dist/StartupManager-v0.4.1.exe --capture E:\captures\splash.png splash
+./dist/StartupManager-v0.4.1.exe --capture E:\captures\compact.png startup 1 900 620
 
 # Finite native launch, idle, settings, hidden and restore test with render and CPU measurements.
-./dist/StartupManager-v0.4.0.exe --verify-rendering E:\captures\rendering.json
+./dist/StartupManager-v0.4.1.exe --verify-rendering E:\captures\rendering.json
 
 # Optionally save the presented launch frames and their timing to a fresh directory.
-./dist/StartupManager-v0.4.0.exe --verify-rendering E:\captures\recording.json E:\captures\launch-frames
+./dist/StartupManager-v0.4.1.exe --verify-rendering E:\captures\recording.json E:\captures\launch-frames
 
 # Explicit OS integration test: one disposable scheduled task, with no triggers.
 cargo test native_task_enable_undo_delete_restore_and_conflict_check -- --ignored
@@ -110,7 +110,9 @@ cargo test native_task_enable_undo_delete_restore_and_conflict_check -- --ignore
 
 Append a language code (`en`, `ru`, `fr`, `de`, `es`, `it`) and theme (`dark`, `light`) after the dimensions to render a localized state, for example `--capture E:\captures\settings-fr.png settings 1 1120 760 fr light`. These arguments affect only the isolated capture, never saved preferences.
 
-Capture the launch sequence at three points with `splash-opening`, `splash` and `splash-handoff`. Other screens are `startup`, `selected`, `many` (500 rows), `settings`, `empty`, `error` and `history`. Optional arguments are scale, logical width and logical height. PNG sidecars record the version, dimensions, scale, frame count, visible-row geometry, resolved icon count and capture scope. Diagnostic modes do not read or save ordinary application preferences and never modify real startup entries.
+Capture the launch sequence at three points with `splash-opening`, `splash` and `splash-handoff`. Other screens are `startup`, `selected`, `many` (500 rows), `settings`, `empty`, `error` and `history`. Optional arguments are scale, logical width and logical height. PNG sidecars record the version, dimensions, scale, frame count, visible-row geometry, resolved icon count and capture scope.
+
+To measure the ordinary executable entry point, set `LOCALAPPDATA` to a disposable profile for the test process and `STARTUP_MANAGER_LAUNCH_REPORT` to an absolute JSON path, then run the executable with no arguments. The process records frame counts and visible splash duration and exits after 12 seconds. Optionally add `STARTUP_MANAGER_LAUNCH_FRAMES` with a fresh absolute directory to save the presented client frames. Frame recording uses example startup entries and disables updates and mutations. It still uses the saved splash preference and Windows animation setting.
 
 ## Scope
 

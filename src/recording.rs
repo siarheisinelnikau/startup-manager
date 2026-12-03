@@ -1,11 +1,11 @@
-//! Opt-in recording of the frames presented in the native rendering fixture.
+//! Opt-in recording of frames presented in the native application window.
 
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{fs, path::PathBuf, time::Instant};
 
-// At 30 Hz for 1.24 seconds, this leaves headroom for extra native repaints.
-const MAX_FRAMES: usize = 64;
+// At 30 Hz for about two seconds, this leaves headroom for extra native repaints.
+const MAX_FRAMES: usize = 80;
 
 pub struct LaunchRecording {
     path: PathBuf,
