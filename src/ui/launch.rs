@@ -96,18 +96,21 @@ impl Splash {
         busy: bool,
     ) -> bool {
         let handoff = frame.handoff();
+        if frame.handing_off() {
+            ui.painter()
+                .rect_filled(bounds, 0, colors.bg.gamma_multiply(1. - handoff));
+        }
+        let mut intro = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+        let opacity = intro.opacity();
         let scene = Rect::from_center_size(
-            bounds.center() + vec2(0., handoff * bounds.height() * 0.53),
+            bounds.center() - vec2(0., 28. * handoff),
             vec2(
                 bounds.width().min(944.) - 24.,
                 bounds.height().min(452.) - 16.,
-            ),
+            ) * (1. - 0.10 * handoff),
         );
-        let previous_clip = ui.clip_rect();
-        ui.set_clip_rect(previous_clip.intersect(frame.curtain(bounds)));
-        let painter = ui.painter();
-        painter.rect_filled(frame.curtain(bounds), 0, colors.bg);
-        painter.rect(
+        intro.set_opacity(opacity * (1. - smooth((handoff - 0.18) / 0.82)));
+        intro.painter().rect(
             scene,
             20,
             colors.intro,
@@ -115,42 +118,36 @@ impl Splash {
             StrokeKind::Inside,
         );
 
-        let line = |top, height| {
-            Rect::from_min_size(
-                pos2(scene.left() + 24., scene.top() + top),
-                vec2(scene.width() - 48., height),
-            )
-        };
-        ui.put(
-            line(21., 40.),
-            egui::Label::new(RichText::new(NAME).size(31.).strong().color(colors.text))
+        // Clear labels first so that the intro heading and table text never compete.
+        let label_opacity = 1. - smooth(handoff / 0.42);
+        let skipped = if label_opacity > 0. {
+            intro.set_opacity(opacity * label_opacity);
+            let line = |top, height| {
+                Rect::from_min_size(
+                    pos2(scene.left() + 24., scene.top() + top),
+                    vec2(scene.width() - 48., height),
+                )
+            };
+            intro.put(
+                line(21., 40.),
+                egui::Label::new(RichText::new(NAME).size(31.).strong().color(colors.text))
+                    .halign(Align::Center),
+            );
+            let status = if busy {
+                "Reading startup entries…"
+            } else {
+                "Opening the startup list…"
+            };
+            intro.put(
+                line(62., 22.),
+                egui::Label::new(
+                    RichText::new(language.text(status))
+                        .size(15.)
+                        .color(colors.muted),
+                )
                 .halign(Align::Center),
-        );
-        let status = if busy {
-            "Reading startup entries…"
-        } else {
-            "Opening the startup list…"
-        };
-        ui.put(
-            line(62., 22.),
-            egui::Label::new(
-                RichText::new(language.text(status))
-                    .size(15.)
-                    .color(colors.muted),
-            )
-            .halign(Align::Center),
-        );
-
-        let deck_width = scene.width() * (0.735 - handoff * 0.18);
-        let deck_height = (deck_width / 3.16).min(scene.height() * 0.51);
-        let deck = Rect::from_center_size(
-            pos2(scene.center().x, scene.top() + scene.height() * 0.59),
-            vec2(deck_width, deck_height * (1. - handoff * 0.26)),
-        );
-        self.paint_queue(ui, deck, frame);
-
-        let skipped = !frame.handing_off()
-            && ui
+            );
+            intro
                 .put(
                     Rect::from_center_size(
                         pos2(scene.center().x, scene.bottom() - 34.),
@@ -162,15 +159,25 @@ impl Splash {
                     .fill(colors.surface)
                     .stroke(Stroke::new(1_f32, colors.border)),
                 )
-                .clicked();
-        ui.set_clip_rect(previous_clip);
+                .clicked()
+        } else {
+            false
+        };
+
+        let deck_width = scene.width() * 0.735;
+        let deck_height = (deck_width / 3.16).min(scene.height() * 0.51);
+        let deck = Rect::from_center_size(
+            pos2(scene.center().x, scene.top() + scene.height() * 0.59),
+            vec2(deck_width, deck_height),
+        );
+        intro.set_opacity(opacity * (1. - smooth((handoff - 0.075) / 0.75)));
+        self.paint_queue(&intro, deck, frame);
         skipped
     }
 
     fn paint_queue(&self, ui: &Ui, deck: Rect, frame: Frame) {
         let painter = ui.painter();
         painter.image(self.deck.id(), deck, WHOLE_IMAGE, Color32::WHITE);
-        let handoff = frame.handoff();
         // Each window slides into its own bay, briefly lights it, then stays docked.
         for (index, ((arrival, drift), sprite)) in [(0., -0.115), (0.215, 0.145), (0.43, 0.115)]
             .into_iter()
@@ -199,7 +206,7 @@ impl Splash {
                     deck.width() * drift * (1. - fly),
                     -deck.height() * (0.48 * (1. - fly) + pulse * 0.075),
                 ),
-                vec2(size, size / 1.37 * (1. - 0.35 * handoff)),
+                vec2(size, size / 1.37),
             );
             if launch > 0. {
                 let bay =
@@ -263,16 +270,6 @@ impl Frame {
 
     fn handoff(self) -> f32 {
         smooth((self.progress - HANDOFF) / (1. - HANDOFF))
-    }
-
-    fn curtain(self, bounds: Rect) -> Rect {
-        Rect::from_min_max(
-            pos2(
-                bounds.left(),
-                bounds.top() + self.handoff() * bounds.height(),
-            ),
-            bounds.max,
-        )
     }
 }
 

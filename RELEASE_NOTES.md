@@ -1,4 +1,8 @@
-# Startup Manager 0.4.2
+# Startup Manager 0.4.3
+
+See the [0.4.3 release notes](release/notes/0.4.3.md) for the refined handoff from the launch animation to the startup table.
+
+## Startup Manager 0.4.2
 
 See the [0.4.2 release notes](release/notes/0.4.2.md) for restored window placement and themed startup.
 

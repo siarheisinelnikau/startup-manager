@@ -489,7 +489,10 @@ impl Desktop {
             self.drew_splash = true;
             if frame.handing_off() {
                 ui.scope(|ui| {
+                    let opacity = ui.opacity();
                     ui.disable();
+                    // The veil controls how much of the table is visible during the handoff.
+                    ui.set_opacity(opacity);
                     self.entries_ui(ui);
                 });
             }
@@ -1087,9 +1090,11 @@ mod tests {
         assert_ne!(opening.shapes, reveal.shapes);
         run(&mut desktop, 5.67, vec![]);
         assert!(desktop.showing_splash());
-        assert_eq!(desktop.capture_metrics()["list"]["total_rows"], 13);
+        let table_during_handoff = desktop.capture_metrics()["list"].clone();
+        assert_eq!(table_during_handoff["total_rows"], 13);
         run(&mut desktop, 5.98, vec![]);
         assert!(!desktop.showing_splash());
+        assert_eq!(desktop.capture_metrics()["list"], table_during_handoff);
 
         desktop.start_preview_splash(&ctx);
         run(&mut desktop, 6., vec![]);
