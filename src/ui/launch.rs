@@ -10,7 +10,6 @@ const RUN_TIME: f64 = 1.94;
 const HANDOFF: f32 = 0.74;
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const WHOLE_IMAGE: Rect = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
-const STAGE: Color32 = Color32::from_rgb(15, 20, 36);
 const LIGHT: Color32 = Color32::from_rgb(165, 181, 244);
 
 #[derive(Debug)]
@@ -111,8 +110,8 @@ impl Splash {
         painter.rect(
             scene,
             20,
-            STAGE,
-            Stroke::new(1_f32, LIGHT.gamma_multiply(0.35)),
+            colors.intro,
+            Stroke::new(1_f32, colors.border),
             StrokeKind::Inside,
         );
 
@@ -124,13 +123,8 @@ impl Splash {
         };
         ui.put(
             line(21., 40.),
-            egui::Label::new(
-                RichText::new(NAME)
-                    .size(31.)
-                    .strong()
-                    .color(Color32::from_rgb(241, 244, 255)),
-            )
-            .halign(Align::Center),
+            egui::Label::new(RichText::new(NAME).size(31.).strong().color(colors.text))
+                .halign(Align::Center),
         );
         let status = if busy {
             "Reading startup entries…"
@@ -142,7 +136,7 @@ impl Splash {
             egui::Label::new(
                 RichText::new(language.text(status))
                     .size(15.)
-                    .color(Color32::from_rgb(179, 190, 218)),
+                    .color(colors.muted),
             )
             .halign(Align::Center),
         );
@@ -163,11 +157,10 @@ impl Splash {
                         vec2(154., 30.),
                     ),
                     egui::Button::new(
-                        egui::RichText::new(language.text("Skip intro"))
-                            .color(Color32::from_rgb(226, 232, 252)),
+                        RichText::new(language.text("Skip intro")).color(colors.text),
                     )
-                    .fill(Color32::from_rgb(27, 35, 57))
-                    .stroke(Stroke::new(1_f32, Color32::from_rgb(78, 91, 123))),
+                    .fill(colors.surface)
+                    .stroke(Stroke::new(1_f32, colors.border)),
                 )
                 .clicked();
         ui.set_clip_rect(previous_clip);

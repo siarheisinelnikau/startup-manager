@@ -183,6 +183,9 @@ impl Desktop {
     pub fn drew_splash(&self) -> bool {
         self.drew_splash
     }
+    pub fn appearance(&self) -> Theme {
+        self.settings.theme
+    }
     pub fn present_splash(&mut self, time: f64) {
         if let Some(splash) = &mut self.splash {
             splash.presented(time);
@@ -874,6 +877,89 @@ fn browse_executable(language: Language) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_each_theme_persists_between_processes() {
+        let profile =
+            std::env::temp_dir().join(format!("startup-manager-theme-{}", uuid::Uuid::new_v4()));
+        for action in ["light", "dark", "verify"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "ui::tests::theme_restart_probe"])
+                .env("LOCALAPPDATA", &profile)
+                .env("STARTUP_MANAGER_THEME_TEST", action)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{action} theme probe failed");
+        }
+        let directory = profile.join("StartupManager");
+        std::fs::remove_file(directory.join("settings.json")).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        std::fs::remove_dir(profile).unwrap();
+    }
+
+    #[test]
+    #[ignore = "runs as a child with an isolated settings directory"]
+    fn theme_restart_probe() {
+        let action = std::env::var("STARTUP_MANAGER_THEME_TEST").unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (worker, _scans) = Worker::pending_scan_fixture();
+        let mut desktop = Desktop::construct(&ctx, false, Some(worker), false, settings::load());
+        let expected = if action == "dark" {
+            Theme::Light
+        } else {
+            Theme::Dark
+        };
+        assert_eq!(desktop.appearance(), expected);
+        assert_eq!(ctx.style().visuals.dark_mode, expected == Theme::Dark);
+        if action == "verify" {
+            return;
+        }
+        desktop.page = Page::Settings;
+        let frame = |desktop: &mut Desktop, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120., 760.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| desktop.update(ctx),
+            )
+        };
+        let wanted = if action == "light" { "Light" } else { "Dark" };
+        let initial = frame(&mut desktop, vec![]);
+        let target = initial
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find_map(|(id, node)| {
+                (node.role() == egui::accesskit::Role::Button && node.label() == Some(wanted))
+                    .then_some(id)
+            })
+            .expect("accessible theme button");
+        frame(
+            &mut desktop,
+            vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target,
+                    data: None,
+                },
+            )],
+        );
+        let selected = if action == "light" {
+            Theme::Light
+        } else {
+            Theme::Dark
+        };
+        assert_eq!(settings::load().unwrap().theme, selected);
+        assert_eq!(ctx.style().visuals.dark_mode, selected == Theme::Dark);
+    }
 
     #[test]
     fn splash_checkbox_persists_both_launch_behaviors() {

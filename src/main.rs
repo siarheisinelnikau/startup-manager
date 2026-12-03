@@ -10,6 +10,7 @@ mod icons;
 mod instance;
 mod inventory_worker;
 mod model;
+mod placement;
 mod recording;
 mod registry;
 mod repaint;

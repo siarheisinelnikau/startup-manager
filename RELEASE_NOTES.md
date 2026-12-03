@@ -1,4 +1,8 @@
-# Startup Manager 0.4.1
+# Startup Manager 0.4.2
+
+See the [0.4.2 release notes](release/notes/0.4.2.md) for restored window placement and themed startup.
+
+## Startup Manager 0.4.1
 
 See the [0.4.1 release notes](release/notes/0.4.1.md) for the animated startup queue and its transition into the inventory.
 

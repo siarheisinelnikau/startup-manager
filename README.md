@@ -2,7 +2,7 @@
 
 A portable Windows startup manager built in Rust. Review what starts with Windows, disable unwanted entries, and restore changes from local backups.
 
-![Compact startup table with native application icons and inline actions](docs/screenshots/v0.3.0/startup.png)
+![Compact startup table with native application icons and inline actions](docs/screenshots/v0.4.2/startup-dark.png)
 
 Actual application client area rendered by the production CPU renderer. The 13 example registrations use installed Windows utilities and their real file icons; captures do not change startup configuration.
 
@@ -25,7 +25,7 @@ This is an on-demand management window. Closing exits the application; it does n
 
 ## Everyday use
 
-1. Open `StartupManager-v0.4.1.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
+1. Open `StartupManager-v0.4.2.exe`. When the first scan finishes, use **Disable** or **Enable** in an application's row. Opening the executable again brings back the existing window.
 2. Select an entry to inspect its command/location and access **Copy details** or **Remove…**. **Close details** gives the entire list its height again.
 3. Use **History → Restore** to undo a recorded change. Location notices open from the compact toolbar without taking permanent space from the list.
 
@@ -35,13 +35,15 @@ The startup animation queues a browser, a file window and a music player. They d
 
 | Opening | Reveal | Handoff |
 | --- | --- | --- |
-| ![A browser window approaches the launch queue](docs/screenshots/v0.4.1/splash-opening.png) | ![Three app windows have docked in the launch queue](docs/screenshots/v0.4.1/splash.png) | ![The startup table appears as the scene slides down](docs/screenshots/v0.4.1/splash-handoff.png) |
+| ![A browser window approaches the launch queue](docs/screenshots/v0.4.2/splash-opening.png) | ![Three app windows have docked in the launch queue](docs/screenshots/v0.4.2/splash.png) | ![The startup table appears as the scene slides down](docs/screenshots/v0.4.2/splash-handoff.png) |
 
 For protected tasks, all-user registry values and service changes, start the application with Windows' **Run as administrator**. Access failures are shown inline; the app does not silently elevate.
 
 ## Language and appearance
 
-Open **Settings → Appearance** to select **English**, **Русский**, **Français**, **Deutsch**, **Español**, or **Italiano**, and choose **Light** or **Dark**. Changes apply immediately and save automatically. English and the existing dark appearance remain the defaults for older settings files; existing update preferences and recovery data are preserved.
+Open **Settings → Appearance** to select **English**, **Русский**, **Français**, **Deutsch**, **Español**, or **Italiano**, and choose **Light** or **Dark**. Changes apply immediately and save automatically. Dark is the default for new profiles and older settings without a saved theme. A saved Light or Dark preference applies to the launch scene, the main window, Settings, and dialogs.
+
+The main window remembers its last normal position and size after a full restart. If a display was removed or its work area changed, the app fits the window within the closest available work area. Settings shares the main window.
 
 Navigation, lists, filters, history, confirmations, the executable picker and update controls follow the selected language. Application names, commands, paths, downloaded release notes and detailed operating-system diagnostics retain their original content. Search also recognizes translated source/scope names. Interface rendering remains event driven; changing a preference does not add a timer or background redraw loop.
 
@@ -61,7 +63,9 @@ The application uses the sibling **rust-auto-updator** core. Settings shows the 
 
 The updater selects `StartupManager-vVERSION.exe` and `SHA256SUMS.txt` from this project's canonical GitHub release, verifies the asset, preserves application data, replaces the EXE after exit and restarts. Installation waits for pending startup mutations. No authentication token is required for public release checks. An unpublished repository or missing release is an unavailable update source, not an up-to-date result.
 
-![Settings with the splash screen preference, installed version and update controls](docs/screenshots/v0.4.1/settings.png)
+![Dark settings with the splash screen preference, installed version and update controls](docs/screenshots/v0.4.2/settings.png)
+
+![Light settings with the same appearance and update controls](docs/screenshots/v0.4.2/settings-light.png)
 
 Settings captured in isolated demo mode; network requests and installation are deliberately disabled in that mode. Online checks require a published release in the canonical repository.
 
@@ -82,7 +86,7 @@ cargo test --locked
 ./scripts/package.ps1
 ```
 
-Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.4.1.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
+Use `./scripts/package.ps1 -Offline` when dependencies are already cached. The release links the C runtime statically and produces `dist/StartupManager-v0.4.2.exe`, `SHA256SUMS.txt`, the GPLv3 license and third-party notices. CI checks out the shared updater at its pinned commit.
 
 Refresh dependency license attribution with `python scripts/notices.py`. The [0.2.0 verification record](docs/VERIFICATION-v0.2.0.md) documents the earlier release baseline.
 
@@ -90,19 +94,19 @@ Refresh dependency license attribution with `python scripts/notices.py`. The [0.
 
 ```powershell
 # Read-only inventory; output may include local commands and account paths.
-./dist/StartupManager-v0.4.1.exe --inventory
+./dist/StartupManager-v0.4.2.exe --inventory
 
 # Production UI and rasterizer, bounded render-save-exit, isolated example data.
-./dist/StartupManager-v0.4.1.exe --capture E:\captures\startup.png startup
-./dist/StartupManager-v0.4.1.exe --capture E:\captures\settings.png settings
-./dist/StartupManager-v0.4.1.exe --capture E:\captures\splash.png splash
-./dist/StartupManager-v0.4.1.exe --capture E:\captures\compact.png startup 1 900 620
+./dist/StartupManager-v0.4.2.exe --capture E:\captures\startup.png startup
+./dist/StartupManager-v0.4.2.exe --capture E:\captures\settings.png settings
+./dist/StartupManager-v0.4.2.exe --capture E:\captures\splash.png splash
+./dist/StartupManager-v0.4.2.exe --capture E:\captures\compact.png startup 1 900 620
 
 # Finite native launch, idle, settings, hidden and restore test with render and CPU measurements.
-./dist/StartupManager-v0.4.1.exe --verify-rendering E:\captures\rendering.json
+./dist/StartupManager-v0.4.2.exe --verify-rendering E:\captures\rendering.json
 
 # Optionally save the presented launch frames and their timing to a fresh directory.
-./dist/StartupManager-v0.4.1.exe --verify-rendering E:\captures\recording.json E:\captures\launch-frames
+./dist/StartupManager-v0.4.2.exe --verify-rendering E:\captures\recording.json E:\captures\launch-frames
 
 # Explicit OS integration test: one disposable scheduled task, with no triggers.
 cargo test native_task_enable_undo_delete_restore_and_conflict_check -- --ignored

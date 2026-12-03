@@ -1,6 +1,8 @@
 //! egui -> CPU rasterizer -> retained bitmap -> Win32 GDI. No graphics API context.
 use crate::{
+    appearance::Theme,
     instance::Instance,
+    placement::{self, Placement},
     recording::LaunchRecording,
     repaint::{Repaint, SceneCache},
     ui::Desktop,
@@ -54,6 +56,9 @@ struct Canvas {
     occluded: bool,
     needs_exposure: bool,
     splash_presented_at: Option<Instant>,
+    appearance: Theme,
+    placement: Option<Placement>,
+    workspace_presented: bool,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -63,6 +68,14 @@ impl Canvas {
             && self.window.is_minimized() != Some(true)
             && size.width > 0
             && size.height > 0
+    }
+
+    fn remember_placement(&mut self) {
+        if self.workspace_presented
+            && let Some(normal) = placement::read(&self.window)
+        {
+            self.placement = Some(normal);
+        }
     }
 }
 #[derive(Default)]
@@ -111,14 +124,16 @@ impl Host<'_> {
                     .with_title("StartupManager")
                     .with_visible(false)
                     .with_active(!self.fixture)
-                    .with_inner_size(LogicalSize::new(1120., 760.))
-                    .with_min_inner_size(LogicalSize::new(900., 620.))
+                    .with_inner_size(LogicalSize::<u32>::from(placement::DEFAULT))
                     .with_window_icon(Some(icon.clone())),
             )?,
         );
         // winit's generic window icon sets ICON_SMALL; set ICON_BIG for taskbar/Alt-Tab.
         use winit::platform::windows::WindowExtWindows;
         window.set_taskbar_icon(Some(icon));
+        let persistent = !self.fixture && self.recording.is_none();
+        let saved = persistent.then(placement::load).flatten();
+        placement::restore(&window, event_loop, saved);
         let context = softbuffer::Context::new(event_loop.owned_display_handle())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         let surface = softbuffer::Surface::new(&context, window.clone())
@@ -147,6 +162,8 @@ impl Host<'_> {
         if self.fixture {
             desktop.start_preview_splash(&self.ctx);
         }
+        let appearance = desktop.appearance();
+        window.set_theme(Some(appearance.window_theme()));
         self.canvas = Some(Canvas {
             surface,
             _context: context,
@@ -161,6 +178,9 @@ impl Host<'_> {
             occluded: false,
             needs_exposure: true,
             splash_presented_at: None,
+            appearance,
+            placement: saved,
+            workspace_presented: false,
         });
         window.set_visible(true);
         if !self.fixture {
@@ -243,6 +263,11 @@ impl Host<'_> {
             let mut input = canvas.input.take_egui_input(&canvas.window);
             input.time = Some(self.clock.elapsed().as_secs_f64());
             let output = self.ctx.run(input, |ctx| canvas.desktop.update(ctx));
+            let appearance = canvas.desktop.appearance();
+            if appearance != canvas.appearance {
+                canvas.appearance = appearance;
+                canvas.window.set_theme(Some(appearance.window_theme()));
+            }
             self.counters.ui.fetch_add(1, Ordering::Relaxed);
             canvas
                 .input
@@ -327,6 +352,9 @@ impl Host<'_> {
                 canvas
                     .desktop
                     .present_splash(presented.duration_since(self.clock).as_secs_f64());
+            } else if !canvas.workspace_presented {
+                canvas.workspace_presented = true;
+                canvas.remember_placement();
             }
             if self.diagnostics {
                 if showing_splash {
@@ -475,11 +503,13 @@ impl ApplicationHandler<Event> for Host<'_> {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                canvas.remember_placement();
                 canvas.needs_exposure = true;
                 self.urgent = true;
                 self.repaint.invalidate()
             }
             WindowEvent::Moved(_) => {
+                canvas.remember_placement();
                 self.frame_interval = monitor_interval(&canvas.window);
                 if response.repaint {
                     self.repaint.invalidate();
@@ -527,6 +557,17 @@ impl ApplicationHandler<Event> for Host<'_> {
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.ctx.set_request_repaint_callback(|_| {});
+        if !self.fixture
+            && self.recording.is_none()
+            && let Some(canvas) = &mut self.canvas
+        {
+            canvas.remember_placement();
+            if let Some(window) = canvas.placement
+                && let Err(error) = placement::save(window)
+            {
+                eprintln!("Cannot save main window placement: {error:#}");
+            }
+        }
         self.canvas = None;
     }
 }
