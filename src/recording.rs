@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{fs, path::PathBuf, time::Instant};
 
-// At 30 Hz for about two seconds, this leaves headroom for extra native repaints.
+// At up to 45 Hz for the 1.7 second intro, this leaves headroom for extra native repaints.
 const MAX_FRAMES: usize = 80;
 
 pub struct LaunchRecording {

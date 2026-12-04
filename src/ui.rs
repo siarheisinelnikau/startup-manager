@@ -109,7 +109,7 @@ impl Desktop {
             });
         }
         if result.settings.show_splash_on_launch && motion {
-            result.splash = Some(launch::Splash::live(ctx));
+            result.splash = Some(launch::Splash::live());
         }
         result
     }
@@ -130,9 +130,9 @@ impl Desktop {
     pub fn preview(ctx: &egui::Context, screen: &str) -> Result<Self> {
         let mut result = Self::construct(ctx, true, None, false, Ok(Settings::default()));
         match screen {
-            "splash-opening" => result.splash = Some(launch::Splash::frozen(ctx, 0.)),
-            "splash" => result.splash = Some(launch::Splash::frozen(ctx, 0.64)),
-            "splash-handoff" => result.splash = Some(launch::Splash::frozen(ctx, 0.86)),
+            "splash-opening" => result.splash = Some(launch::Splash::frozen(640.)),
+            "splash" => result.splash = Some(launch::Splash::frozen(900.)),
+            "splash-handoff" => result.splash = Some(launch::Splash::frozen(1540.)),
             "selected"=>result.selected=Some("screen-1".into()),
             "many"=>{
                 let template=result.inventory.entries.clone();
@@ -169,12 +169,12 @@ impl Desktop {
         self.settings.theme = selected;
         theme(ctx, selected);
     }
-    pub fn start_preview_splash(&mut self, ctx: &egui::Context) {
+    pub fn start_preview_splash(&mut self) {
         assert!(
             self.preview,
             "Launch diagnostics require an isolated preview"
         );
-        self.splash = Some(launch::Splash::live(ctx));
+        self.splash = Some(launch::Splash::live());
     }
     #[cfg(test)]
     pub fn showing_splash(&self) -> bool {
@@ -315,8 +315,47 @@ impl Desktop {
     }
     pub fn update(&mut self, ctx: &egui::Context) {
         self.drew_splash = false;
+        if self.exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let language = self.settings.language;
         let colors = self.settings.theme.colors();
+        let now = ctx.input(|input| input.time);
+        // A click or a key runs the ending of the intro at once.
+        if let Some(splash) = &mut self.splash
+            && ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+                    || input.pointer.any_pressed()
+            })
+        {
+            splash.dismiss(now);
+        }
+        let intro = self.splash.as_ref().and_then(|splash| splash.frame(ctx));
+        if intro.is_none() {
+            self.splash = None;
+        }
+        let placement =
+            intro.and_then(|frame| frame.content(ctx.content_rect(), ctx.pixels_per_point()));
+        ctx.set_transform_layer(
+            egui::LayerId::background(),
+            placement.unwrap_or(egui::emath::TSTransform::IDENTITY),
+        );
+        if let Some(frame) = intro
+            && placement.is_none()
+        {
+            // The interface stays hidden until the intro's iris opens onto it.
+            self.show_splash(ctx, frame);
+            return;
+        }
+        // Only the part of the interface inside the iris is drawn while it opens.
+        let covered = intro.map(|frame| {
+            let shown = frame
+                .opening(ctx.content_rect(), ctx.pixels_per_point())
+                .unwrap_or(egui::Rect::NOTHING);
+            placement.map_or(shown, |placement| placement.inverse() * shown)
+        });
         egui::TopBottomPanel::top("navigation")
             .frame(
                 egui::Frame::new()
@@ -324,6 +363,9 @@ impl Desktop {
                     .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
+                if let Some(shown) = covered {
+                    quiet(ui, shown);
+                }
                 let previous = self.page;
                 ui.horizontal(|ui| {
                     ui.image((self.brand.id(), Vec2::splat(27.)));
@@ -366,14 +408,19 @@ impl Desktop {
                     .fill(colors.bg)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
-            .show(ctx, |ui| match self.page {
-                Page::Settings => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.settings_ui(ui));
+            .show(ctx, |ui| {
+                if let Some(shown) = covered {
+                    quiet(ui, shown);
                 }
-                Page::History => self.history_ui(ui),
-                _ => self.startup_ui(ui, language, &colors),
+                match self.page {
+                    Page::Settings => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.settings_ui(ui));
+                    }
+                    Page::History => self.history_ui(ui),
+                    _ => self.entries_ui(ui),
+                }
             });
         if self.warnings_open {
             egui::Window::new(language.text("Startup locations"))
@@ -458,55 +505,18 @@ impl Desktop {
                     });
                 });
         }
-        if self.exit {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if let Some(frame) = intro {
+            self.show_splash(ctx, frame);
         }
     }
 
-    fn startup_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        language: Language,
-        colors: &crate::appearance::Colors,
-    ) {
-        let bounds = ui.available_rect_before_wrap();
-        if self.splash.is_some()
-            && ui.ctx().input_mut(|i| {
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
-                    || (i.pointer.primary_clicked()
-                        && i.pointer.interact_pos().is_some_and(|p| bounds.contains(p)))
-            })
-        {
-            self.splash = None;
-        }
-        if let Some(frame) = self
-            .splash
-            .as_ref()
-            .and_then(|splash| splash.frame(ui.ctx()))
-        {
+    fn show_splash(&mut self, ctx: &egui::Context, frame: launch::Frame) {
+        if let Some(splash) = &mut self.splash {
+            splash.show(ctx, frame, self.settings.language, self.settings.theme);
             self.drew_splash = true;
-            if frame.handing_off() {
-                ui.scope(|ui| {
-                    let opacity = ui.opacity();
-                    ui.disable();
-                    // The veil controls how much of the table is visible during the handoff.
-                    ui.set_opacity(opacity);
-                    self.entries_ui(ui);
-                });
-            }
-            if let Some(splash) = &self.splash
-                && splash.show(ui, bounds, frame, language, colors, self.busy)
-            {
-                self.splash = None;
-                ui.ctx().request_repaint();
-            }
-            return;
         }
-        self.splash = None;
-        self.entries_ui(ui);
     }
+
     fn heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
         let colors = if ui.visuals().dark_mode {
             Theme::Dark
@@ -831,19 +841,48 @@ fn theme(ctx: &egui::Context, selected: Theme) {
         .insert(egui::TextStyle::Button, egui::FontId::proportional(13.));
     ctx.set_style(style);
 }
+/// Keeps the interface on screen under the intro's iris, within `shown`, without letting it
+/// take input.
+fn quiet(ui: &mut egui::Ui, shown: egui::Rect) {
+    let opacity = ui.opacity();
+    ui.disable();
+    ui.set_opacity(opacity);
+    ui.set_clip_rect(ui.clip_rect().intersect(shown));
+}
 fn load_fonts(ctx: &egui::Context) {
-    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts
-            .font_data
-            .insert("Segoe UI".into(), egui::FontData::from_owned(bytes).into());
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "Segoe UI".into());
-        ctx.set_fonts(fonts);
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, file) in [
+        ("Segoe UI", "segoeui.ttf"),
+        ("Segoe UI Semibold", "seguisb.ttf"),
+    ] {
+        if let Ok(bytes) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_owned(bytes).into());
+        }
     }
+    let mut proportional = fonts
+        .families
+        .remove(&egui::FontFamily::Proportional)
+        .unwrap_or_default();
+    if fonts.font_data.contains_key("Segoe UI") {
+        proportional.insert(0, "Segoe UI".into());
+    }
+    // The intro's title is set in the semibold face, falling back to the interface font.
+    let title = fonts
+        .font_data
+        .contains_key("Segoe UI Semibold")
+        .then(|| "Segoe UI Semibold".to_owned())
+        .into_iter()
+        .chain(proportional.iter().cloned())
+        .collect();
+    fonts
+        .families
+        .insert(egui::FontFamily::Proportional, proportional);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(launch::TITLE_FONT.into()), title);
+    ctx.set_fonts(fonts);
 }
 
 fn browse_executable(language: Language) -> Result<Option<PathBuf>> {
@@ -1020,16 +1059,18 @@ mod tests {
         };
         let startup = frame(&mut desktop, vec![]);
         let nodes = startup.platform_output.accesskit_update.unwrap().nodes;
-        let text = if preference && motion {
-            "Reading startup entries…"
-        } else {
-            "Reading startup locations…"
-        };
-        assert!(nodes.iter().any(|(_, node)| node.value() == Some(text)));
+        let list = nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some("Reading startup locations…"));
+        // The intro covers the window, and the list stays hidden until its iris opens.
+        assert_eq!(desktop.showing_splash(), preference && motion);
+        assert_eq!(list, !(preference && motion));
         if matches!(action.as_str(), "verify" | "reduce") {
             return;
         }
 
+        // The intro's clock starts once Windows presents it; leave it for the settings.
+        desktop.splash = None;
         desktop.page = Page::Settings;
         let settings = frame(&mut desktop, vec![]);
         let target = settings
@@ -1061,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_inventory_animates_then_accepts_input_without_waiting() {
+    fn launch_intro_hides_the_list_until_its_iris_and_ends_on_input() {
         let ctx = egui::Context::default();
         let mut desktop = Desktop::preview(&ctx, "startup").unwrap();
         let run = |desktop: &mut Desktop, time: f64, events| {
@@ -1078,26 +1119,48 @@ mod tests {
                 |ctx| desktop.update(ctx),
             )
         };
-        desktop.start_preview_splash(&ctx);
+        let press = |pos, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        desktop.start_preview_splash();
         let opening = run(&mut desktop, 1., vec![]);
         assert!(desktop.showing_splash() && !desktop.busy);
         // Layout can run before Windows accepts a frame. It must not advance the intro.
         let before_present = run(&mut desktop, 4., vec![]);
         assert_eq!(opening.shapes, before_present.shapes);
         desktop.present_splash(4.);
-        let reveal = run(&mut desktop, 4.65, vec![]);
+        let booting = run(&mut desktop, 4.65, vec![]);
         assert!(desktop.showing_splash());
-        assert_ne!(opening.shapes, reveal.shapes);
-        run(&mut desktop, 5.67, vec![]);
+        assert_ne!(opening.shapes, booting.shapes);
+        run(&mut desktop, 5.3, vec![]);
+        // The list is laid out only once the iris opens onto it.
         assert!(desktop.showing_splash());
-        let table_during_handoff = desktop.capture_metrics()["list"].clone();
-        assert_eq!(table_during_handoff["total_rows"], 13);
-        run(&mut desktop, 5.98, vec![]);
+        assert_eq!(desktop.capture_metrics()["list"]["total_rows"], 0);
+        run(&mut desktop, 5.55, vec![]);
+        assert!(desktop.showing_splash());
+        let table_during_iris = desktop.capture_metrics()["list"].clone();
+        assert_eq!(table_during_iris["total_rows"], 13);
+        run(&mut desktop, 5.73, vec![]);
         assert!(!desktop.showing_splash());
-        assert_eq!(desktop.capture_metrics()["list"], table_during_handoff);
+        // The iris showed the same table that stays, only clipped to its opening.
+        let table = desktop.capture_metrics()["list"].clone();
+        for key in ["total_rows", "list_height", "first_name_left"] {
+            assert_eq!(table[key], table_during_iris[key], "{key}");
+        }
+        assert_eq!(table["fully_visible_rows"], 13);
 
-        desktop.start_preview_splash(&ctx);
+        // Escape runs the ending at once rather than cutting to the list.
+        desktop.start_preview_splash();
         run(&mut desktop, 6., vec![]);
+        desktop.present_splash(6.);
         run(
             &mut desktop,
             6.1,
@@ -1109,59 +1172,27 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        assert!(!desktop.showing_splash());
-
-        desktop.start_preview_splash(&ctx);
-        run(&mut desktop, 7., vec![]);
-        // The scene covers this position in the ordinary toolbar.
-        let pos = egui::pos2(1060., 67.);
-        run(
-            &mut desktop,
-            7.1,
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
         assert!(desktop.showing_splash());
-        run(
-            &mut desktop,
-            7.12,
-            vec![egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
+        run(&mut desktop, 6.3, vec![]);
+        assert!(desktop.showing_splash());
+        run(&mut desktop, 6.45, vec![]);
         assert!(!desktop.showing_splash());
-        assert!(!desktop.add_open);
 
-        desktop.start_preview_splash(&ctx);
-        run(&mut desktop, 8., vec![]);
-        let pos = egui::pos2(1072., 20.);
-        for (time, pressed) in [(8.05, true), (8.1, false)] {
-            run(
-                &mut desktop,
-                time,
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
+        // A click on the scene does the same, and never reaches the controls under it: the
+        // toolbar's Add button and the navigation's Settings page.
+        for (time, pos) in [(7., egui::pos2(1060., 67.)), (8., egui::pos2(1072., 20.))] {
+            desktop.start_preview_splash();
+            run(&mut desktop, time, vec![]);
+            desktop.present_splash(time);
+            run(&mut desktop, time + 0.05, press(pos, true));
+            assert!(desktop.showing_splash());
+            run(&mut desktop, time + 0.1, press(pos, false));
+            assert!(desktop.showing_splash());
+            run(&mut desktop, time + 0.4, vec![]);
+            assert!(!desktop.showing_splash());
+            assert!(!desktop.add_open);
+            assert!(desktop.page == Page::Startup);
         }
-        assert!(desktop.page == Page::Settings);
-        assert!(!desktop.showing_splash());
     }
     #[test]
     fn readable_utc_history_dates() {

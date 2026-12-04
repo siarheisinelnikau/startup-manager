@@ -31,11 +31,11 @@ This is an on-demand management window. Closing exits the application; it does n
 
 ![Selected startup entry with its original command and recovery-backed removal](docs/screenshots/v0.3.0/selected.png)
 
-The startup animation queues a browser, a file window and a music player. They dock and light up one by one while the first scan runs, then the scene gently fades into the startup table. Select **Skip intro**, click the scene or press **Escape** to open the list immediately. Turn off **Show splash screen on launch** under **Settings → Appearance** to start with the list. The app also starts with the list when Windows animation effects are disabled.
+The startup animation shows a steel power symbol with a queue of four apps under it while the first scan runs. An accent light runs once around the ring like a boot: each app's switch flips on as the light reaches it, the app lights up and a boot timeline under the name fills stage by stage. When the ring is complete the power bar lights, the steel takes on the accent and two rings pulse out. The symbol then flies toward you as an iris opens from it onto the startup list. Click anywhere or press **Escape** to run that ending at once. Turn off **Show splash screen on launch** under **Settings → Appearance** to start with the list. The app also starts with the list when Windows animation effects are disabled.
 
-| Opening | Reveal | Handoff |
+| Boot | Charge | Iris |
 | --- | --- | --- |
-| ![A browser window approaches the launch queue](docs/screenshots/v0.4.2/splash-opening.png) | ![Three app windows have docked in the launch queue](docs/screenshots/v0.4.2/splash.png) | ![The launch queue recedes as the startup table comes into view](docs/screenshots/v0.4.3/splash-handoff.png) |
+| ![The power ring lights around as the queued apps switch on one by one](docs/screenshots/splash-opening.png) | ![The completed power symbol charges with the accent and pulses](docs/screenshots/splash.png) | ![The iris opens from the power symbol onto the startup list](docs/screenshots/splash-handoff.png) |
 
 For protected tasks, all-user registry values and service changes, start the application with Windows' **Run as administrator**. Access failures are shown inline; the app does not silently elevate.
 

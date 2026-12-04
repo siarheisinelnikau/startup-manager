@@ -1,18 +1,4 @@
 {
-  "Opening the startup list…": [
-    "Открываем список автозагрузки…",
-    "Ouverture de la liste de démarrage…",
-    "Autostartliste wird geöffnet…",
-    "Abriendo la lista de inicio…",
-    "Apertura dell’elenco di avvio…"
-  ],
-  "Skip intro": [
-    "Пропустить заставку",
-    "Passer l’introduction",
-    "Intro überspringen",
-    "Omitir introducción",
-    "Salta introduzione"
-  ],
   "Show splash screen on launch": [
     "Показывать заставку при запуске",
     "Afficher l’écran de démarrage au lancement",
@@ -20,12 +6,12 @@
     "Mostrar la pantalla de inicio al abrir la aplicación",
     "Mostra la schermata iniziale all’avvio"
   ],
-  "Reading startup entries…": [
-    "Читаем список автозагрузки…",
-    "Lecture des éléments de démarrage…",
-    "Autostarteinträge werden gelesen…",
-    "Leyendo los elementos de inicio…",
-    "Lettura degli elementi di avvio…"
+  "Review what starts with Windows": [
+    "Проверяйте, что запускается вместе с Windows",
+    "Vérifiez ce qui démarre avec Windows",
+    "Prüfen, was mit Windows startet",
+    "Revisa lo que se inicia con Windows",
+    "Controlla cosa si avvia con Windows"
   ],
   "Language": [
     "Язык",

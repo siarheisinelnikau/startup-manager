@@ -59,6 +59,9 @@ struct Canvas {
     appearance: Theme,
     placement: Option<Placement>,
     workspace_presented: bool,
+    /// The window is shown cloaked until its first frame has reached it, so that Windows never
+    /// shows an unpainted window.
+    cloaked: bool,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -160,7 +163,7 @@ impl Host<'_> {
             Desktop::new(&self.ctx, self.recording.is_some())
         };
         if self.fixture {
-            desktop.start_preview_splash(&self.ctx);
+            desktop.start_preview_splash();
         }
         let appearance = desktop.appearance();
         window.set_theme(Some(appearance.window_theme()));
@@ -178,6 +181,7 @@ impl Host<'_> {
             occluded: false,
             needs_exposure: true,
             splash_presented_at: None,
+            cloaked: set_cloak(&window, true),
             appearance,
             placement: saved,
             workspace_presented: false,
@@ -344,6 +348,13 @@ impl Host<'_> {
             buffer
                 .present()
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            if canvas.cloaked {
+                // SAFETY: DwmFlush takes no arguments; it waits for the compositor to take
+                // the frame that was just presented.
+                unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
+                set_cloak(&canvas.window, false);
+                canvas.cloaked = false;
+            }
             canvas.needs_exposure = false;
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
             let presented = Instant::now();
@@ -649,6 +660,26 @@ fn run_internal(
     }
     Ok(())
 }
+/// Hides or shows a visible window on the compositor without changing its visibility.
+fn set_cloak(window: &Window, cloaked: bool) -> bool {
+    let Ok(handle) = window.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return false;
+    };
+    let value = i32::from(cloaked);
+    // SAFETY: The handle is the live HWND of this window, and DWMWA_CLOAK takes one BOOL.
+    unsafe {
+        windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            handle.hwnd.get() as _,
+            windows_sys::Win32::Graphics::Dwm::DWMWA_CLOAK as u32,
+            (&raw const value).cast(),
+            size_of_val(&value) as u32,
+        ) >= 0
+    }
+}
+
 fn monitor_interval(window: &Window) -> Duration {
     let hz = window
         .current_monitor()
